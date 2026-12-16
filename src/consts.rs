@@ -54,9 +54,15 @@ pub const LONG_FROM_MIN: i64 = 15;
 
 pub const VOLUME_DEF: i64 = 60;
 pub const VOLUME_STEP: i64 = 10;
-/// The new volume is shown in place of the bell this long.
-pub const VOLUME_FLASH_MS: i64 = 900;
-pub const VOLUME_PREVIEW_DELAY_MS: i64 = 220;
+/// The bell's row of tools closes this long after the pointer left its zone.
+pub const ROW_HIDE_MS: i64 = 400;
+pub const ROW_FADE_MS: i64 = 120;
+/// The zone that keeps the row open, from the card's top left corner.
+pub const ROW_ZONE_W: f32 = 108.0;
+pub const ROW_ZONE_H: f32 = 46.0;
+/// Length of the chime, and of the test of the non-stop sound.
+pub const CHIME_MS: i64 = 1200;
+pub const TEST_BEEPS_MS: i64 = 2000;
 pub const REPEAT_MS: i64 = 30_000;
 pub const REPEAT_MAX: u32 = 5;
 pub const REPEAT_FACTOR: f64 = 0.6;

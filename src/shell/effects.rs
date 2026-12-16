@@ -38,7 +38,11 @@ impl Shell {
             }
             Effect::Hide => (batch.show, batch.hide) = (None, true),
             Effect::Redraw => batch.redraw = true,
-            Effect::Chime { volume } => self.chime.play(u32::from(volume)),
+            Effect::Chime { volume } => self.sound.chime(u32::from(volume)),
+            Effect::Alarm { volume } => self.sound.alarm(volume.map(u32::from)),
+            Effect::Test { volume, nonstop } => self.sound.test(u32::from(volume), nonstop),
+            Effect::StopTest => self.sound.stop_test(),
+            Effect::Level(volume) => self.sound.set_test_level(u32::from(volume)),
             Effect::TakeKeyboard => batch.take_keys = true,
             Effect::GiveKeyboard { return_focus } => {
                 batch.take_keys = false;

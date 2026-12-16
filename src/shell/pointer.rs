@@ -108,6 +108,8 @@ impl Shell {
             return;
         }
         if self.card_of(win) == Some(Card::Expanded) {
+            // the app learns the position from the message too, not only from the poll
+            self.poll_pointer(now);
             let hit = self.hit_at(Card::Expanded, p);
             self.set_hover(hit, now);
         }
@@ -115,6 +117,7 @@ impl Shell {
 
     fn on_leave(&mut self, win: WinId, now: i64) {
         if !self.mouse.is_down() && self.card_of(win) == Some(Card::Expanded) {
+            self.poll_pointer(now);
             self.set_hover(None, now);
         }
     }

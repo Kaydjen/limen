@@ -8,7 +8,7 @@ use super::mouse::Mouse;
 use super::pointer::{Tip, Watch};
 use super::{Shell, now_ms, save};
 use crate::app::{App, Event, Saved};
-use crate::platform::windows::sound::Chime;
+use crate::platform::windows::sound::Sound;
 use crate::platform::windows::timers::ExactTimer;
 use crate::platform::windows::{GameGate, Hub, ScreenReader, Tray, TrayAction, TrayMenu, input, keyboard, screen, system};
 use crate::ui;
@@ -57,7 +57,7 @@ impl Shell {
         Some(Shell {
             reader: ScreenReader::new(&hub),
             hub,
-            chime: Chime::new(),
+            sound: Sound::new(),
             tray,
             exact: ExactTimer::new(),
             poll: None,
@@ -101,7 +101,7 @@ impl Shell {
         keyboard::release();
         self.poll = None;
         self.cards.destroy();
-        self.chime.stop();
+        self.sound.stop();
         system::keep_awake(false);
         self.tray = None;
     }
@@ -143,13 +143,18 @@ impl Shell {
     // ---- tray ----
 
     pub(super) fn on_tray(&mut self, e: &input::Event, now: i64) {
-        let menu = TrayMenu { pinned: self.app.state().pinned, autostart: system::autostart_enabled() };
+        let state = self.app.state();
+        let menu = TrayMenu { pinned: state.pinned, autostart: system::autostart_enabled(), games_once: state.games_once };
         let action = self.tray.as_ref().and_then(|t| t.handle(e, menu));
         match action {
             Some(TrayAction::Call | TrayAction::Show) => self.call(now),
             Some(TrayAction::TogglePin) => {
                 let pinned = !self.app.state().pinned;
                 self.feed(Event::SetPinned(pinned), now);
+            }
+            Some(TrayAction::ToggleGamesOnce) => {
+                let once = !self.app.state().games_once;
+                self.feed(Event::SetGamesOnce(once), now);
             }
             Some(TrayAction::ToggleAutostart) => {
                 let _ = if system::autostart_enabled() { system::autostart_remove() } else { system::autostart_set() };

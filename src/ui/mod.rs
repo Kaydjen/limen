@@ -90,6 +90,7 @@ mod tests {
             main: Main::Ring { kind: RingKind::Running, digits: "12:34".into(), part: 0.5, next: None },
             other: Other::Plus,
             bell: Bell::On,
+            tools: None,
             pinned: false,
             rings_at: Some("14:44".into()),
             hover: None,

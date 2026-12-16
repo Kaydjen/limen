@@ -5,6 +5,11 @@ use crate::consts::*;
 use crate::view::{Col, Expanded, Hit, Main, Other, Preview};
 
 pub const BELL: Rect = Rect::new(12.0, 10.0, 28.0, 28.0);
+/// The bell's row when it is open.
+pub const TEST: Rect = Rect::new(44.0, 10.0, 28.0, 28.0);
+pub const MODE: Rect = Rect::new(76.0, 10.0, 28.0, 28.0);
+/// Where the level is centred, in place of the ring time.
+pub const LEVEL_X: f32 = 140.0;
 pub const PIN: Rect = Rect::new(EXPANDED_W - 12.0 - 28.0, 10.0, 28.0, 28.0);
 pub const CLOCK_Y: f32 = 24.0;
 pub const RING_BOX: Rect = Rect::new((EXPANDED_W - RING) / 2.0, 48.0, RING, RING);
@@ -141,6 +146,13 @@ pub fn hit_expanded(v: &Expanded, x: f32, y: f32) -> Option<Hit> {
     if BELL.hit(x, y, BELL.w / 2.0) {
         return Some(Hit::Bell);
     }
+    if v.tools.is_some() {
+        for (r, hit) in [(TEST, Hit::Test), (MODE, Hit::Mode)] {
+            if r.hit(x, y, r.w / 2.0) {
+                return Some(hit);
+            }
+        }
+    }
     if PIN.hit(x, y, PIN.w / 2.0) {
         return Some(Hit::Pin);
     }
@@ -176,6 +188,8 @@ fn reel_row(y: f32) -> i32 {
 pub fn tooltip_text(hit: Hit, v: &Expanded) -> Option<&'static str> {
     match hit {
         Hit::Bell => Some("Volume: wheel to change, click to mute"),
+        Hit::Test => Some(if v.tools.is_some_and(|t| t.testing) { "Stop" } else { "Test sound" }),
+        Hit::Mode => Some(if v.tools.is_some_and(|t| t.nonstop) { "Non-stop sound: on" } else { "Non-stop sound: off" }),
         Hit::Pin => Some(if v.pinned { "Unpin" } else { "Pin" }),
         Hit::Other => match v.other {
             Other::Digits(..) => Some("Switch to this timer"),
@@ -197,6 +211,7 @@ mod tests {
             main: Main::Ring { kind: RingKind::Running, digits: "12:34".into(), part: 0.5, next },
             other: Other::Plus,
             bell: Bell::On,
+            tools: None,
             pinned: false,
             rings_at: None,
             hover: None,
@@ -250,6 +265,45 @@ mod tests {
         assert_eq!(hit_expanded(&v, 108.0, 132.0), Some(Hit::Reel(Col::Minutes, 0)));
         assert_eq!(hit_expanded(&v, 108.0, 95.0), Some(Hit::Reel(Col::Minutes, -1)));
         assert_eq!(hit_expanded(&v, 20.0, 170.0), Some(Hit::Reel(Col::Hours, 1)));
+    }
+
+    fn open(v: Expanded, nonstop: bool, testing: bool) -> Expanded {
+        Expanded { tools: Some(Tools { level: 70, nonstop, testing, alpha: 1.0 }), ..v }
+    }
+
+    #[test]
+    fn the_row_buttons_exist_only_while_the_row_is_open() {
+        let closed = ring(None);
+        assert_eq!(hit_expanded(&closed, 58.0, 24.0), Some(Hit::Body));
+        assert_eq!(hit_expanded(&closed, 90.0, 24.0), Some(Hit::Body));
+        let v = open(ring(None), false, false);
+        assert_eq!(hit_expanded(&v, 26.0, 24.0), Some(Hit::Bell));
+        assert_eq!(hit_expanded(&v, 58.0, 24.0), Some(Hit::Test));
+        assert_eq!(hit_expanded(&v, 90.0, 24.0), Some(Hit::Mode));
+        assert_eq!(hit_expanded(&v, 190.0, 24.0), Some(Hit::Pin));
+    }
+
+    #[test]
+    fn between_the_buttons_is_the_body() {
+        let v = open(ring(None), false, false);
+        for x in [42.0, 74.0, 106.0] {
+            assert_eq!(hit_expanded(&v, x, 24.0), Some(Hit::Body), "x {x}");
+        }
+        assert_eq!(hit_expanded(&v, 58.0, 44.0), Some(Hit::Body));
+        assert_eq!(hit_expanded(&v, 58.0, 5.0), Some(Hit::Body));
+        // the buttons are round: the square's corner is not a hit
+        assert_eq!(hit_expanded(&v, 45.0, 11.0), Some(Hit::Body));
+    }
+
+    #[test]
+    fn the_row_hints_follow_the_state() {
+        let v = open(ring(None), false, false);
+        assert_eq!(tooltip_text(Hit::Test, &v), Some("Test sound"));
+        assert_eq!(tooltip_text(Hit::Mode, &v), Some("Non-stop sound: off"));
+        let v = open(ring(None), true, true);
+        assert_eq!(tooltip_text(Hit::Test, &v), Some("Stop"));
+        assert_eq!(tooltip_text(Hit::Mode, &v), Some("Non-stop sound: on"));
+        assert_eq!(tooltip_text(Hit::Bell, &v), Some("Volume: wheel to change, click to mute"));
     }
 
     #[test]

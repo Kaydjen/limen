@@ -17,6 +17,7 @@ const ID_SHOW: usize = 1;
 const ID_PIN: usize = 2;
 const ID_AUTOSTART: usize = 3;
 const ID_QUIT: usize = 4;
+const ID_GAMES_ONCE: usize = 5;
 
 /// What the tray asks the app to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,7 @@ pub enum TrayAction {
     Call,
     Show,
     TogglePin,
+    ToggleGamesOnce,
     ToggleAutostart,
     Quit,
 }
@@ -34,6 +36,7 @@ pub enum TrayAction {
 pub struct TrayMenu {
     pub pinned: bool,
     pub autostart: bool,
+    pub games_once: bool,
 }
 
 pub struct Tray {
@@ -97,6 +100,7 @@ impl Tray {
             }
             AppendMenuW(m, MF_STRING, ID_SHOW, wide("Show").as_ptr());
             AppendMenuW(m, MF_STRING | check(state.pinned), ID_PIN, wide("Pin").as_ptr());
+            AppendMenuW(m, MF_STRING | check(state.games_once), ID_GAMES_ONCE, wide("One beep in games").as_ptr());
             AppendMenuW(m, MF_STRING | check(state.autostart), ID_AUTOSTART, wide("Start with Windows").as_ptr());
             AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(m, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
@@ -112,6 +116,7 @@ impl Tray {
         match id {
             ID_SHOW => Some(TrayAction::Show),
             ID_PIN => Some(TrayAction::TogglePin),
+            ID_GAMES_ONCE => Some(TrayAction::ToggleGamesOnce),
             ID_AUTOSTART => Some(TrayAction::ToggleAutostart),
             ID_QUIT => Some(TrayAction::Quit),
             _ => None,

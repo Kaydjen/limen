@@ -76,6 +76,14 @@ pub struct State {
     pub muted: [bool; 2],
     pub pinned: bool,
     pub repeat: Option<Repeat>,
+    /// A finished countdown of this kind rings until somebody looks at it.
+    pub nonstop: [bool; 2],
+    /// In a game: one chime and no repeats.
+    pub games_once: bool,
+    /// A game is in front: nothing rings non-stop.
+    pub game: bool,
+    /// A click has quieted the non-stop ringing; the next end rings again.
+    pub hushed: bool,
 }
 
 impl Default for State {
@@ -86,6 +94,10 @@ impl Default for State {
             muted: [false; 2],
             pinned: false,
             repeat: None,
+            nonstop: [false; 2],
+            games_once: true,
+            game: false,
+            hushed: false,
         }
     }
 }
@@ -114,6 +126,12 @@ pub enum Msg {
     Vol { id: Id, dir: i64 },
     Mute(Id),
     Pin(bool),
+    /// Flips the non-stop sound of a countdown.
+    Mode(Id),
+    GamesOnce(bool),
+    Game(bool),
+    /// A click on the panel: the non-stop ringing stops.
+    Hush,
     Tick,
 }
 
@@ -127,8 +145,6 @@ pub enum ChimeKind {
 pub enum Fx {
     Chime { kind: ChimeKind, vol: f64, ids: Vec<Id> },
     Finished(Id),
-    /// The volume was changed: sound the new level once the wheel has settled.
-    PreviewChime(Id),
 }
 
 pub fn remaining_ms(c: &Countdown, now: i64) -> i64 {
@@ -147,6 +163,17 @@ pub fn remaining(c: &Countdown, now: i64) -> i64 {
 
 pub fn eff_vol(s: &State, id: Id) -> i64 {
     if s.muted[id.index()] { 0 } else { s.vol[id.index()] }
+}
+
+/// Finished, not seen, set to non-stop, and neither a game nor a click has quieted it.
+pub fn rings_nonstop(s: &State, id: Id) -> bool {
+    let c = s.get(id);
+    c.kind == Kind::Finished && !c.ack && s.nonstop[id.index()] && !s.game && !s.hushed
+}
+
+/// The loudest volume among the countdowns that ring non-stop; `None` is no alarm.
+pub fn alarm(s: &State) -> Option<i64> {
+    Id::ALL.into_iter().filter(|i| rings_nonstop(s, *i)).map(|i| eff_vol(s, i)).max().filter(|v| *v > 0)
 }
 
 pub fn active(c: &Countdown) -> bool {
@@ -207,33 +234,66 @@ fn wheel_left(c: &mut Countdown, dir: i64, now: i64) {
     }
 }
 
-fn tick(s: &mut State, now: i64, fx: &mut Vec<Fx>) {
+/// A countdown whose time is up ends: it is finished and waits for a look.
+fn end(s: &mut State, id: Id, now: i64, fx: &mut Vec<Fx>) {
+    s.hushed = false;
+    let c = &mut s.cd[id.index()];
+    c.kind = Kind::Finished;
+    c.ack = false;
+    c.ended_at = now;
+    c.deadline = 0;
+    c.left_ms = 0;
+    if !rings_nonstop(s, id) {
+        fx.push(Fx::Chime { kind: ChimeKind::Finish, vol: eff_vol(s, id) as f64, ids: vec![id] });
+    }
+    fx.push(Fx::Finished(id));
+    s.repeat = Some(Repeat { n: 0, next: now + REPEAT_MS, gap: REPEAT_MS });
+}
+
+/// True when the state changed without an effect (a repeat that stayed quiet).
+fn tick(s: &mut State, now: i64, fx: &mut Vec<Fx>) -> bool {
+    let mut quiet = false;
     for id in Id::ALL {
-        let c = &mut s.cd[id.index()];
+        let c = &s.cd[id.index()];
         if c.kind == Kind::Running && now >= c.deadline {
-            c.kind = Kind::Finished;
-            c.ack = false;
-            c.ended_at = now;
-            c.deadline = 0;
-            c.left_ms = 0;
-            fx.push(Fx::Chime { kind: ChimeKind::Finish, vol: eff_vol(s, id) as f64, ids: vec![id] });
-            fx.push(Fx::Finished(id));
-            s.repeat = Some(Repeat { n: 0, next: now + REPEAT_MS, gap: REPEAT_MS });
+            end(s, id, now, fx);
         }
     }
     let waiting = waiting_ids(s);
     let due = s.repeat.as_ref().is_some_and(|r| !waiting.is_empty() && now >= r.next && r.n < REPEAT_MAX);
     if due {
-        // One shared repeat, at the louder volume; a long gap (sleep) rings once and replays nothing.
-        let v = waiting.iter().map(|i| eff_vol(s, *i)).max().unwrap_or(0);
-        fx.push(Fx::Chime { kind: ChimeKind::Repeat, vol: v as f64 * REPEAT_FACTOR, ids: waiting.clone() });
-        if let Some(r) = s.repeat.as_mut() {
-            r.n += 1;
-            r.next = now + r.gap;
+        let silent = Id::ALL.into_iter().any(|i| rings_nonstop(s, i)) || (s.game && s.games_once);
+        if silent {
+            if let Some(r) = s.repeat.as_mut() {
+                r.next = now + r.gap;
+            }
+            quiet = true;
+        } else {
+            // One shared repeat, at the louder volume; a long gap (sleep) rings once and replays nothing.
+            let v = waiting.iter().map(|i| eff_vol(s, *i)).max().unwrap_or(0);
+            fx.push(Fx::Chime { kind: ChimeKind::Repeat, vol: v as f64 * REPEAT_FACTOR, ids: waiting.clone() });
+            if let Some(r) = s.repeat.as_mut() {
+                r.n += 1;
+                r.next = now + r.gap;
+            }
         }
     }
     if s.repeat.is_some() && waiting.is_empty() {
         s.repeat = None;
+    }
+    quiet
+}
+
+fn hush(s: &mut State, now: i64) {
+    let loud = Id::ALL.into_iter().any(|i| {
+        let c = s.get(i);
+        c.kind == Kind::Finished && !c.ack && s.nonstop[i.index()]
+    });
+    if loud {
+        s.hushed = true;
+        if let Some(r) = s.repeat.as_mut() {
+            r.next = now + r.gap;
+        }
     }
 }
 
@@ -328,13 +388,16 @@ pub fn update(s0: &State, msg: Msg, now: i64) -> (State, Vec<Fx>) {
             let i = id.index();
             s.vol[i] = (s.vol[i] + dir * VOLUME_STEP).clamp(0, 100);
             s.muted[i] = false;
-            fx.push(Fx::PreviewChime(id));
         }
         Msg::Mute(id) => s.muted[id.index()] = !s.muted[id.index()],
         Msg::Pin(on) => s.pinned = on,
+        Msg::Mode(id) => s.nonstop[id.index()] = !s.nonstop[id.index()],
+        Msg::GamesOnce(on) => s.games_once = on,
+        Msg::Game(on) => s.game = on,
+        Msg::Hush => hush(&mut s, now),
         Msg::Tick => {
-            tick(&mut s, now, &mut fx);
-            if fx.is_empty() {
+            let quiet = tick(&mut s, now, &mut fx);
+            if fx.is_empty() && !quiet {
                 return (s0.clone(), fx);
             }
         }
@@ -456,7 +519,7 @@ mod tests {
         assert_eq!(eff_vol(&s, MAIN), 0);
         let (s, fx) = update(&s, Msg::Vol { id: MAIN, dir: 1 }, 0);
         assert_eq!(eff_vol(&s, MAIN), 70);
-        assert_eq!(fx, vec![Fx::PreviewChime(MAIN)]);
+        assert!(fx.is_empty());
         let mut s = s;
         for _ in 0..10 {
             s = update(&s, Msg::Vol { id: MAIN, dir: 1 }, 0).0;
@@ -470,5 +533,125 @@ mod tests {
         assert_eq!(remaining(s.get(MAIN), 1), 10);
         assert_eq!(remaining(s.get(MAIN), 9_001), 1);
         assert_eq!(remaining(s.get(MAIN), 10_000), 0);
+    }
+
+    fn finished_at(modes: [bool; 2], secs: i64) -> State {
+        let mut s = start(&State::default(), MAIN, secs, 0);
+        s.nonstop = modes;
+        s
+    }
+
+    fn chimes(fx: &[Fx], kind: ChimeKind) -> usize {
+        fx.iter().filter(|f| matches!(f, Fx::Chime { kind: k, .. } if *k == kind)).count()
+    }
+
+    #[test]
+    fn a_normal_end_chimes_and_a_non_stop_end_rings() {
+        let (s, fx) = update(&finished_at([false; 2], 10), Msg::Tick, 10_000);
+        assert_eq!(chimes(&fx, ChimeKind::Finish), 1);
+        assert_eq!(alarm(&s), None);
+        let (s, fx) = update(&finished_at([true, false], 10), Msg::Tick, 10_000);
+        assert_eq!(chimes(&fx, ChimeKind::Finish), 0);
+        assert!(fx.contains(&Fx::Finished(MAIN)));
+        assert_eq!(alarm(&s), Some(VOLUME_DEF));
+    }
+
+    #[test]
+    fn the_alarm_is_the_loudest_ringing_volume_and_none_when_silent() {
+        let mut s = start(&start(&State::default(), MAIN, 10, 0), SECOND, 10, 0);
+        s.nonstop = [true; 2];
+        s.vol = [30, 80];
+        let (s, _) = update(&s, Msg::Tick, 10_000);
+        assert_eq!(alarm(&s), Some(80));
+        let (s, _) = update(&s, Msg::Mute(SECOND), 10_001);
+        assert_eq!(alarm(&s), Some(30));
+        let (s, _) = update(&s, Msg::Mute(MAIN), 10_002);
+        assert_eq!(alarm(&s), None);
+        assert!(rings_nonstop(&s, MAIN), "ringing without a sound is still ringing");
+    }
+
+    #[test]
+    fn in_a_game_nothing_rings_non_stop() {
+        for once in [true, false] {
+            let mut s = finished_at([true, false], 10);
+            s.games_once = once;
+            let (s, _) = update(&s, Msg::Game(true), 5);
+            let (s, fx) = update(&s, Msg::Tick, 10_000);
+            assert_eq!(chimes(&fx, ChimeKind::Finish), 1, "the chime is given in a game");
+            assert_eq!(alarm(&s), None);
+            let (s, fx) = update(&s, Msg::Tick, 10_000 + REPEAT_MS);
+            if once {
+                assert_eq!(chimes(&fx, ChimeKind::Repeat), 0);
+                assert_eq!(s.repeat.as_ref().map(|r| (r.n, r.next)), Some((0, 10_000 + 2 * REPEAT_MS)));
+            } else {
+                assert_eq!(chimes(&fx, ChimeKind::Repeat), 1);
+            }
+            let (s, _) = update(&s, Msg::Game(false), 10_000 + REPEAT_MS + 1);
+            assert_eq!(alarm(&s), Some(VOLUME_DEF), "after the game the mode goes on");
+        }
+    }
+
+    #[test]
+    fn a_ringing_countdown_keeps_the_repeat_quiet() {
+        let (s, _) = update(&finished_at([true, false], 10), Msg::Tick, 10_000);
+        let (s2, fx) = update(&s, Msg::Tick, 10_000 + REPEAT_MS);
+        assert!(fx.is_empty());
+        assert_eq!(s2.repeat.as_ref().map(|r| (r.n, r.next)), Some((0, 10_000 + 2 * REPEAT_MS)));
+    }
+
+    #[test]
+    fn hush_quiets_the_alarm_and_delays_the_repeat() {
+        let (s, _) = update(&finished_at([true, false], 10), Msg::Tick, 10_000);
+        let (s, fx) = update(&s, Msg::Hush, 15_000);
+        assert!(fx.is_empty());
+        assert!(s.hushed);
+        assert_eq!(alarm(&s), None);
+        assert_eq!(s.repeat.as_ref().map(|r| r.next), Some(15_000 + REPEAT_MS));
+        let (s, fx) = update(&s, Msg::Tick, 15_000 + REPEAT_MS - 1);
+        assert!(fx.is_empty(), "not right after the click");
+        let (_, fx) = update(&s, Msg::Tick, 15_000 + REPEAT_MS);
+        assert_eq!(chimes(&fx, ChimeKind::Repeat), 1, "then the quiet repeats go on");
+    }
+
+    #[test]
+    fn hush_does_nothing_without_a_non_stop_ring() {
+        let (s, _) = update(&finished_at([false; 2], 10), Msg::Tick, 10_000);
+        let (s2, _) = update(&s, Msg::Hush, 11_000);
+        assert_eq!(s, s2);
+        let (s3, _) = update(&State::default(), Msg::Hush, 0);
+        assert_eq!(s3, State::default());
+    }
+
+    #[test]
+    fn a_new_end_rings_again_after_a_hush() {
+        let mut s = start(&start(&State::default(), MAIN, 10, 0), SECOND, 20, 0);
+        s.nonstop = [true; 2];
+        let (s, _) = update(&s, Msg::Tick, 10_000);
+        let (s, _) = update(&s, Msg::Hush, 11_000);
+        assert_eq!(alarm(&s), None);
+        let (s, fx) = update(&s, Msg::Tick, 20_000);
+        assert!(!s.hushed);
+        assert_eq!(chimes(&fx, ChimeKind::Finish), 0);
+        assert_eq!(alarm(&s), Some(VOLUME_DEF));
+    }
+
+    #[test]
+    fn switching_the_mode_while_ringing_works_at_once() {
+        let (s, _) = update(&finished_at([true, false], 10), Msg::Tick, 10_000);
+        let (s, _) = update(&s, Msg::Mode(MAIN), 11_000);
+        assert!(!s.nonstop[0]);
+        assert_eq!(alarm(&s), None);
+        let (s, _) = update(&s, Msg::Mode(MAIN), 12_000);
+        assert_eq!(alarm(&s), Some(VOLUME_DEF));
+        let (s, _) = update(&s, Msg::Ack(MAIN), 13_000);
+        assert_eq!(alarm(&s), None);
+    }
+
+    #[test]
+    fn the_new_settings_have_their_defaults() {
+        let s = State::default();
+        assert_eq!((s.nonstop, s.games_once, s.game, s.hushed), ([false; 2], true, false, false));
+        let (s, _) = update(&s, Msg::GamesOnce(false), 0);
+        assert!(!s.games_once);
     }
 }

@@ -30,6 +30,9 @@ pub enum Hit {
     /// Preview: the small second line.
     Sub,
     Bell,
+    /// The bell's row, when it is open.
+    Test,
+    Mode,
     Pin,
     Ring,
     /// A reel and the row under the pointer: 0 = the middle number, -1 / 1 = its neighbours.
@@ -70,8 +73,17 @@ pub enum Tone {
 pub enum Bell {
     On,
     Off,
-    /// The volume in percent, shown for a moment after it changed.
-    Level(i64),
+}
+
+/// The bell's row when it is open or fading.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tools {
+    /// The volume in percent.
+    pub level: i64,
+    pub nonstop: bool,
+    pub testing: bool,
+    /// 0..=1, how far the fade has come; the ring time fades the other way.
+    pub alpha: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -121,6 +133,7 @@ pub struct Expanded {
     pub main: Main,
     pub other: Other,
     pub bell: Bell,
+    pub tools: Option<Tools>,
     pub pinned: bool,
     /// Clock time at which the shown countdown rings or rang.
     pub rings_at: Option<String>,

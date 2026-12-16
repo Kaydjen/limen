@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::app::{App, Event};
-use crate::platform::windows::sound::Chime;
+use crate::platform::windows::sound::Sound;
 use crate::platform::windows::timers::{self, CoalescedTimer, ExactTimer};
 use crate::platform::windows::{
     GameGate, Hub, ScreenReader, Tray, WinId, frame, input, keyboard, system,
@@ -34,7 +34,7 @@ const POLL_TIMER: usize = 1;
 pub struct Shell {
     hub: Hub,
     reader: ScreenReader,
-    chime: Chime,
+    sound: Sound,
     tray: Option<Tray>,
     exact: Option<ExactTimer>,
     poll: Option<CoalescedTimer>,

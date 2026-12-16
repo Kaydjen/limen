@@ -7,7 +7,7 @@ use crate::core::{self, Countdown, Id, Kind, Msg, Repeat, State};
 use crate::geometry::{self, Anchor, Edge, Place, Rect, Screen, Size};
 use crate::panel::{Ctx, PanelSM};
 use crate::picker::{Key, Out, Picker};
-use crate::view::{self, Bell, Col, Hit, Ink, Main, Other, RingKind, Tone};
+use crate::view::{self, Bell, Col, Hit, Ink, Main, Other, RingKind, Tone, Tools};
 
 pub use crate::panel::Vis;
 
@@ -46,6 +46,7 @@ pub enum Event {
     /// The tray or a second start asks for the panel.
     Call,
     SetPinned(bool),
+    SetGamesOnce(bool),
     /// The user drags the panel by hand.
     PanelDragged(bool),
     /// The Preview rectangle where the drag ended.
@@ -61,7 +62,15 @@ pub enum Effect {
     Show { card: Card, from_edge: bool },
     Hide,
     Redraw,
+    /// One chime, now.
     Chime { volume: u8 },
+    /// The sound that rings until it is stopped; `None` stops it. Sent only when its value changes.
+    Alarm { volume: Option<u8> },
+    /// The test of the shown countdown's sound: the chime once, or beeps for a short while.
+    Test { volume: u8, nonstop: bool },
+    StopTest,
+    /// A sounding test goes on at this level.
+    Level(u8),
     TakeKeyboard,
     /// `return_focus` is false when the user clicked into another window.
     GiveKeyboard { return_focus: bool },
@@ -107,6 +116,8 @@ pub struct Saved {
     pub muted: [bool; 2],
     pub armed: [i64; 2],
     pub cd: [SavedCd; 2],
+    pub nonstop: [bool; 2],
+    pub games_once: bool,
 }
 
 impl SavedCd {
@@ -124,6 +135,8 @@ impl Default for Saved {
             muted: [false; 2],
             armed: [DEF_MAIN_SECS, DEF_SECOND_SECS],
             cd: [SavedCd::idle(DEF_MAIN_SECS), SavedCd::idle(DEF_SECOND_SECS)],
+            nonstop: [false; 2],
+            games_once: true,
         }
     }
 }
@@ -188,11 +201,13 @@ impl Saved {
         line("anchor", anchor_name(self.place.anchor).into());
         line("offset", self.place.offset.to_string());
         line("pinned", self.pinned.to_string());
+        line("games_once", self.games_once.to_string());
         for i in 0..2 {
             let n = NAMES[i];
             let c = &self.cd[i];
             line(&format!("{n}_volume"), self.vol[i].to_string());
             line(&format!("{n}_muted"), self.muted[i].to_string());
+            line(&format!("{n}_nonstop"), self.nonstop[i].to_string());
             line(&format!("{n}_armed"), self.armed[i].to_string());
             line(&format!("{n}_kind"), kind_name(c.kind).into());
             line(&format!("{n}_base"), c.base.to_string());
@@ -231,6 +246,7 @@ impl Saved {
                 }
             }
             "pinned" => self.pinned = parse_bool(v).unwrap_or(self.pinned),
+            "games_once" => self.games_once = parse_bool(v).unwrap_or(self.games_once),
             _ => {
                 let named = key.split_once('_').and_then(|(n, f)| NAMES.iter().position(|x| *x == n).map(|i| (i, f)));
                 if let Some((i, field)) = named {
@@ -245,6 +261,7 @@ impl Saved {
         match field {
             "volume" => self.vol[i] = parse_int(v, 0, 100).unwrap_or(self.vol[i]),
             "muted" => self.muted[i] = parse_bool(v).unwrap_or(self.muted[i]),
+            "nonstop" => self.nonstop[i] = parse_bool(v).unwrap_or(self.nonstop[i]),
             "armed" => self.armed[i] = parse_int(v, 0, MAX_SECS).unwrap_or(self.armed[i]),
             "kind" => c.kind = parse_kind(v).unwrap_or(c.kind),
             "base" => c.base = parse_int(v, 0, MAX_SECS).unwrap_or(c.base),
@@ -310,7 +327,43 @@ struct Front {
     covered: bool,
 }
 
-type Persisted = ([Countdown; 2], [i64; 2], [bool; 2], bool, Place);
+/// What the saved file holds; a change of it asks for a save.
+#[derive(PartialEq)]
+struct Persisted {
+    cd: [Countdown; 2],
+    vol: [i64; 2],
+    muted: [bool; 2],
+    nonstop: [bool; 2],
+    games_once: bool,
+    pinned: bool,
+    place: Place,
+}
+
+/// The row of the bell: the test and mode buttons and the level, which show while the pointer is near the bell.
+#[derive(Clone, Copy, Default)]
+struct Row {
+    open: bool,
+    /// The countdown the row was opened for.
+    view: Option<Id>,
+    leave_at: Option<i64>,
+    from: f32,
+    to: f32,
+    at: i64,
+    fading: bool,
+}
+
+impl Row {
+    fn alpha(&self, now: i64) -> f32 {
+        let t = ((now - self.at) as f32 / ROW_FADE_MS as f32).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * t
+    }
+
+    fn set(&mut self, open: bool, now: i64, instant: bool) {
+        let from = self.alpha(now);
+        let to = if open { 1.0 } else { 0.0 };
+        *self = Row { open, view: self.view, leave_at: None, from: if instant { to } else { from }, to, at: now, fading: !instant && from != to };
+    }
+}
 
 pub struct App {
     core: State,
@@ -321,8 +374,11 @@ pub struct App {
     /// The countdown that Expanded shows.
     view: Id,
     guard_until: i64,
-    flash: [i64; 2],
-    chime_at: [Option<i64>; 2],
+    row: Row,
+    /// When the sound of a test ends by itself.
+    test_until: Option<i64>,
+    /// The alarm volume the shell was last told about.
+    alarm_sent: Option<u8>,
     pointer: Option<(f32, f32)>,
     buttons: bool,
     pressed: bool,
@@ -394,6 +450,8 @@ impl App {
         core.vol = saved.vol;
         core.muted = saved.muted;
         core.pinned = saved.pinned;
+        core.nonstop = saved.nonstop;
+        core.games_once = saved.games_once;
         let boot_waiting = !core::waiting_ids(&core).is_empty();
         if boot_waiting {
             core.repeat = Some(Repeat { n: 0, next: now + REPEAT_MS, gap: REPEAT_MS });
@@ -406,8 +464,9 @@ impl App {
             screen: Screen { w: 1920.0, h: 1080.0 },
             view: Id::Main,
             guard_until: 0,
-            flash: [0; 2],
-            chime_at: [None; 2],
+            row: Row::default(),
+            test_until: None,
+            alarm_sent: None,
             pointer: None,
             buttons: false,
             pressed: false,
@@ -437,6 +496,8 @@ impl App {
             muted: self.core.muted,
             armed: [self.core.cd[0].armed, self.core.cd[1].armed],
             cd: [cd(0), cd(1)],
+            nonstop: self.core.nonstop,
+            games_once: self.core.games_once,
         }
     }
 
@@ -465,7 +526,7 @@ impl App {
 
     /// True while a reel is still turning: the shell sends `Animate` frames.
     pub fn animating(&self) -> bool {
-        self.picker.animating()
+        self.picker.animating() || self.row.fading
     }
 
     // ---- what to draw ----
@@ -511,13 +572,20 @@ impl App {
         view::Expanded {
             main: self.main_view(c, id, now),
             other: self.other_view(c, self.core.get(id.other()), now),
-            bell: self.bell_view(id, now),
+            bell: self.bell_view(id),
             pinned: self.core.pinned,
             rings_at,
             hover: if self.sm.vis == Vis::Expanded { self.hover } else { None },
             pressed: self.pressed,
             hover_mix: self.mix(now),
+            tools: self.tools_view(id, now),
         }
+    }
+
+    fn tools_view(&self, id: Id, now: i64) -> Option<Tools> {
+        let alpha = self.row.alpha(now);
+        let shown = self.sm.vis == Vis::Expanded && (self.row.open || alpha > 0.0);
+        shown.then(|| Tools { level: self.core.vol[id.index()], nonstop: self.core.nonstop[id.index()], testing: self.test_until.is_some(), alpha })
     }
 
     fn main_view(&self, c: &Countdown, id: Id, now: i64) -> Main {
@@ -554,11 +622,9 @@ impl App {
         }
     }
 
-    fn bell_view(&self, id: Id, now: i64) -> Bell {
+    fn bell_view(&self, id: Id) -> Bell {
         let i = id.index();
-        if self.flash[i] > now {
-            Bell::Level(self.core.vol[i])
-        } else if self.core.muted[i] || self.core.vol[i] == 0 {
+        if self.core.muted[i] || self.core.vol[i] == 0 {
             Bell::Off
         } else {
             Bell::On
@@ -591,8 +657,9 @@ impl App {
         at.extend(self.core.repeat.as_ref().filter(|r| waiting && r.n < REPEAT_MAX).map(|r| r.next));
         at.extend(self.sm.next_deadline());
         at.extend(self.clock_wake(now));
-        at.extend(self.flash.iter().copied().filter(|t| *t > now));
-        at.extend(self.chime_at.iter().flatten().copied());
+        at.extend(self.row.leave_at);
+        at.extend(self.row.fading.then(|| self.row.at + ROW_FADE_MS));
+        at.extend(self.test_until);
         if self.sm.vis == Vis::Expanded && self.picker.editing().is_some() {
             let phase = (now - self.caret_from).rem_euclid(2 * CARET_HALF_MS) % CARET_HALF_MS;
             at.push(now + CARET_HALF_MS - phase);
@@ -629,7 +696,8 @@ impl App {
     }
 
     fn persisted(&self) -> Persisted {
-        (self.core.cd.clone(), self.core.vol, self.core.muted, self.core.pinned, self.place)
+        let c = &self.core;
+        Persisted { cd: c.cd.clone(), vol: c.vol, muted: c.muted, nonstop: c.nonstop, games_once: c.games_once, pinned: c.pinned, place: self.place }
     }
 
     fn armed(&self) -> i64 {
@@ -650,6 +718,7 @@ impl App {
         self.tick(now, &mut fx);
         self.handle(ev, now, &mut fx);
         self.panel(now, &mut fx, |sm, c, now| sm.reeval(c, now));
+        self.row_step(now);
         self.finish(ev, before, was_visible, &mut fx);
         fx
     }
@@ -666,6 +735,7 @@ impl App {
         if self.persisted() != before && !fx.contains(&Effect::Save) {
             fx.push(Effect::Save);
         }
+        self.sound_state(fx);
         let awake = Id::ALL.into_iter().any(|i| self.core.get(i).kind == Kind::Running);
         if awake != self.keep_awake {
             self.keep_awake = awake;
@@ -677,21 +747,33 @@ impl App {
         }
     }
 
+    /// Tells the shell about the alarm when its volume changed; a test never goes on under it.
+    fn sound_state(&mut self, fx: &mut Vec<Effect>) {
+        let alarm = core::alarm(&self.core).map(|v| v.clamp(1, 100) as u8);
+        if alarm != self.alarm_sent {
+            self.alarm_sent = alarm;
+            fx.push(Effect::Alarm { volume: alarm });
+        }
+        if alarm.is_some() && self.test_until.take().is_some() {
+            fx.push(Effect::StopTest);
+            self.dirty = true;
+        }
+    }
+
     fn tick(&mut self, now: i64, fx: &mut Vec<Effect>) {
+        if self.test_until.is_some_and(|t| now >= t) {
+            self.test_until = None;
+            self.dirty = true;
+        }
         if self.boot_waiting {
             self.boot_waiting = false;
+            // what rings non-stop has its alarm instead of a chime
             let rang = std::mem::take(&mut self.boot_rang);
-            let vol = rang.iter().map(|i| core::eff_vol(&self.core, *i)).max().unwrap_or(0);
+            let vol = rang.iter().filter(|i| !core::rings_nonstop(&self.core, **i)).map(|i| core::eff_vol(&self.core, *i)).max().unwrap_or(0);
             self.chime(vol as f64, fx);
             self.panel(now, fx, |sm, c, now| sm.on_finished(c, now));
         }
         self.dispatch(Msg::Tick, now, fx);
-        for id in Id::ALL {
-            if self.chime_at[id.index()].is_some_and(|t| now >= t) {
-                self.chime_at[id.index()] = None;
-                self.chime(core::eff_vol(&self.core, id) as f64, fx);
-            }
-        }
         self.panel(now, fx, |sm, c, now| sm.on_timer(c, now));
     }
 
@@ -759,10 +841,6 @@ impl App {
     fn apply_fx(&mut self, f: core::Fx, now: i64, fx: &mut Vec<Effect>) {
         match f {
             core::Fx::Chime { vol, .. } => self.chime(vol, fx),
-            core::Fx::PreviewChime(id) => {
-                self.flash[id.index()] = now + VOLUME_FLASH_MS;
-                self.chime_at[id.index()] = Some(now + VOLUME_PREVIEW_DELAY_MS);
-            }
             core::Fx::Finished(_) => {
                 if self.sm.vis != Vis::Hidden {
                     self.guard_until = now + CLICK_GUARD_MS;
@@ -816,6 +894,8 @@ impl App {
             Event::Hover(h) => self.on_hover(h, now),
             Event::Front { blocked, exclusive, covered } => {
                 self.front = Front { blocked, exclusive, covered };
+                // the sound rules know about a game before the panel reacts to it
+                self.dispatch(Msg::Game(exclusive), now, fx);
                 self.panel(now, fx, |sm, c, now| sm.on_front(c, now));
             }
             Event::Screen { w, h } => self.screen = Screen { w, h },
@@ -826,6 +906,7 @@ impl App {
             }
             Event::Call => self.panel(now, fx, |sm, c, now| sm.call(c, now)),
             Event::SetPinned(on) => self.dispatch(Msg::Pin(on), now, fx),
+            Event::SetGamesOnce(on) => self.dispatch(Msg::GamesOnce(on), now, fx),
             Event::PanelDragged(active) => self.panel_drag = active,
             Event::Dropped(r) => self.on_dropped(r, fx),
         }
@@ -889,8 +970,9 @@ impl App {
             return;
         }
         let (id, dir) = (self.view, if notches > 0.0 { 1 } else { -1 });
+        let in_row = self.row.open && (matches!(hit, Hit::Test | Hit::Mode) || (hit == Hit::Body && self.in_zone()));
         match hit {
-            Hit::Bell => self.dispatch(Msg::Vol { id, dir }, now, fx),
+            _ if hit == Hit::Bell || in_row => self.volume(id, dir, now, fx),
             Hit::Reel(col, _) => {
                 // Turning the wheel down raises the number.
                 let outs = self.picker.wheel(id, col, -notches, self.armed());
@@ -899,6 +981,71 @@ impl App {
             Hit::Ring if core::active(self.core.get(id)) => self.dispatch(Msg::WheelLeft { id, dir }, now, fx),
             _ => {}
         }
+    }
+
+    /// The level changes in silence; a sounding test follows it.
+    fn volume(&mut self, id: Id, dir: i64, now: i64, fx: &mut Vec<Effect>) {
+        self.dispatch(Msg::Vol { id, dir }, now, fx);
+        if self.test_until.is_some() {
+            fx.push(Effect::Level(self.core.vol[id.index()].clamp(0, 100) as u8));
+        }
+    }
+
+    // ---- the row of the bell ----
+
+    /// Whether the pointer is in the rectangle of the row, which stays open over the gaps between its parts.
+    fn in_zone(&self) -> bool {
+        let ex = self.rects().1;
+        self.pointer.is_some_and(|(x, y)| x >= ex.x && x < ex.x + ROW_ZONE_W && y >= ex.y && y < ex.y + ROW_ZONE_H)
+    }
+
+    fn row_step(&mut self, now: i64) {
+        let shown = self.sm.vis == Vis::Expanded;
+        if self.row.open && (!shown || self.row.view != Some(self.view)) {
+            self.row.set(false, now, true);
+            self.dirty = true;
+        }
+        if !shown {
+            return;
+        }
+        let over_bell = self.hover == Some(Hit::Bell);
+        if !self.row.open {
+            let busy = self.buttons || self.pressed || self.picker.dragging() || self.panel_drag;
+            if over_bell && !busy {
+                self.row.view = Some(self.view);
+                self.row.set(true, now, false);
+                self.dirty = true;
+            }
+        } else if over_bell || self.in_zone() {
+            self.row.leave_at = None;
+        } else if let Some(t) = self.row.leave_at {
+            if now >= t {
+                self.row.set(false, now, false);
+                self.dirty = true;
+            }
+        } else {
+            self.row.leave_at = Some(now + ROW_HIDE_MS);
+        }
+        if self.row.fading && now >= self.row.at + ROW_FADE_MS {
+            self.row.fading = false;
+            self.dirty = true;
+        }
+    }
+
+    fn click_test(&mut self, now: i64, fx: &mut Vec<Effect>) {
+        if self.test_until.take().is_some() {
+            fx.push(Effect::StopTest);
+            return;
+        }
+        let i = self.view.index();
+        // a muted bell still tests the level; a level of 0 has nothing to play
+        let volume = self.core.vol[i].clamp(0, 100) as u8;
+        if volume == 0 {
+            return;
+        }
+        let nonstop = self.core.nonstop[i];
+        self.test_until = Some(now + if nonstop { TEST_BEEPS_MS } else { CHIME_MS });
+        fx.push(Effect::Test { volume, nonstop });
     }
 
     /// Looking at a countdown: a finished one stops repeating.
@@ -912,6 +1059,7 @@ impl App {
             return;
         }
         self.guard_until = now + CLICK_GUARD_MS;
+        self.dispatch(Msg::Hush, now, fx);
         let ids = self.preview_ids(now);
         let pick = if hit == Hit::Sub { ids.get(1) } else { ids.first() };
         self.view = pick.copied().unwrap_or(Id::Main);
@@ -923,6 +1071,7 @@ impl App {
         if now < self.guard_until {
             return;
         }
+        self.dispatch(Msg::Hush, now, fx);
         self.caret_from = now;
         if let Hit::Reel(col, row) = hit {
             self.click_reel(col, row, now, fx);
@@ -942,6 +1091,11 @@ impl App {
             Hit::Start => Msg::Start { id, secs: None },
             Hit::Pin => Msg::Pin(!self.core.pinned),
             Hit::Bell => Msg::Mute(id),
+            Hit::Test => {
+                self.click_test(now, fx);
+                return;
+            }
+            Hit::Mode => Msg::Mode(id),
             Hit::Ring => match self.core.get(id).kind {
                 Kind::Running => Msg::Pause(id),
                 Kind::Paused => Msg::Resume(id),
@@ -1218,18 +1372,299 @@ mod tests {
         assert_eq!(ex.rings_at, None);
     }
 
+    const IN_ZONE: (f32, f32) = (1450.0, 670.0);
+    const OUT_OF_ZONE: (f32, f32) = (1650.0, 850.0);
+
+    fn hover(a: &mut App, hit: Option<Hit>, now: i64) -> Vec<Effect> {
+        a.event(Event::Hover(hit), now)
+    }
+
+    fn alpha(a: &App, now: i64) -> f32 {
+        a.expanded(0, now).tools.map_or(0.0, |t| t.alpha)
+    }
+
+    /// Expanded is open and the row of the bell is open and faded in; returns the time.
+    fn open_row(a: &mut App) -> i64 {
+        let t = open_expanded(a) + 400;
+        point(a, IN_ZONE, t);
+        hover(a, Some(Hit::Bell), t);
+        a.event(Event::Tick, t + ROW_FADE_MS);
+        t + ROW_FADE_MS
+    }
+
+    fn non_stop_main(a: &mut App, t: i64) -> i64 {
+        click(a, Hit::Mode, t);
+        assert!(a.state().nonstop[0]);
+        click(a, Hit::Start, t + 10);
+        t + 10 + 25 * 60_000
+    }
+
+    fn count(fx: &[Effect], f: impl Fn(&Effect) -> bool) -> usize {
+        fx.iter().filter(|e| f(e)).count()
+    }
+
     #[test]
-    fn wheel_on_the_bell_sets_the_volume_flashes_and_sounds_once_later() {
+    fn the_row_opens_on_the_bell_and_fades_in() {
+        let mut a = app();
+        let t = open_expanded(&mut a) + 400;
+        assert!(a.expanded(0, t).tools.is_none());
+        hover(&mut a, Some(Hit::Bell), t);
+        let tools = a.expanded(0, t).tools.unwrap();
+        assert_eq!((tools.level, tools.nonstop, tools.testing), (60, false, false));
+        assert_eq!(alpha(&a, t), 0.0);
+        assert!(a.animating());
+        assert!((alpha(&a, t + ROW_FADE_MS / 2) - 0.5).abs() < 0.01);
+        assert_eq!(a.next_wake(t), Some(t + ROW_FADE_MS));
+        a.event(Event::Tick, t + ROW_FADE_MS);
+        assert!(!a.animating());
+        assert_eq!(alpha(&a, t + ROW_FADE_MS), 1.0);
+    }
+
+    #[test]
+    fn the_row_does_not_open_while_a_button_is_held() {
+        let mut a = app();
+        let t = open_expanded(&mut a) + 400;
+        a.event(Event::Pointer { pos: Some(IN_ZONE), buttons: true }, t);
+        hover(&mut a, Some(Hit::Bell), t);
+        assert!(a.expanded(0, t + 500).tools.is_none());
+    }
+
+    #[test]
+    fn the_row_stays_over_a_gap_and_closes_400_ms_after_leaving() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        hover(&mut a, Some(Hit::Body), t + 10);
+        a.event(Event::Tick, t + 3000);
+        assert_eq!(alpha(&a, t + 3000), 1.0, "over a gap of the zone");
+        point(&mut a, OUT_OF_ZONE, t + 4000);
+        hover(&mut a, Some(Hit::Body), t + 4000);
+        assert_eq!(a.next_wake(t + 4000), Some(t + 4000 + ROW_HIDE_MS));
+        a.event(Event::Tick, t + 4000 + ROW_HIDE_MS - 1);
+        assert_eq!(alpha(&a, t + 4000 + ROW_HIDE_MS - 1), 1.0);
+        a.event(Event::Tick, t + 4000 + ROW_HIDE_MS);
+        assert!(alpha(&a, t + 4000 + ROW_HIDE_MS + 60) < 1.0);
+        a.event(Event::Tick, t + 4000 + ROW_HIDE_MS + ROW_FADE_MS);
+        assert!(a.expanded(0, t + 5000).tools.is_none());
+    }
+
+    #[test]
+    fn coming_back_within_400_ms_keeps_the_row() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        point(&mut a, OUT_OF_ZONE, t + 1000);
+        a.event(Event::Tick, t + 1300);
+        point(&mut a, IN_ZONE, t + 1300);
+        a.event(Event::Tick, t + 2000);
+        assert_eq!(alpha(&a, t + 2000), 1.0);
+        assert_eq!(a.next_wake(t + 2000), None);
+    }
+
+    #[test]
+    fn the_row_closes_at_once_with_the_card_or_another_countdown() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        hover(&mut a, Some(Hit::Other), t + 90);
+        click(&mut a, Hit::Other, t + 100);
+        assert!(a.expanded(0, t + 100).tools.is_none());
+        let mut b = app();
+        let t = open_row(&mut b);
+        point(&mut b, FAR, t + 10);
+        b.event(Event::Tick, t + 10 + EXPANDED_HIDE_MS);
+        assert_eq!(b.vis(), Vis::Hidden);
+        assert!(b.expanded(0, t + 10 + EXPANDED_HIDE_MS).tools.is_none());
+    }
+
+    #[test]
+    fn the_wheel_over_the_row_changes_the_level_in_silence() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        for hit in [Hit::Bell, Hit::Test, Hit::Mode, Hit::Body] {
+            let fx = a.event(Event::Wheel(hit, 1.0), t + 10);
+            assert!(!fx.iter().any(|f| matches!(f, Effect::Chime { .. } | Effect::Test { .. } | Effect::Level(_))), "{hit:?}");
+        }
+        assert_eq!(a.state().vol[0], 100);
+        assert_eq!(a.expanded(0, t + 20).tools.unwrap().level, 100);
+        a.event(Event::Wheel(Hit::Test, -1.0), t + 30);
+        assert_eq!(a.state().vol[0], 90);
+    }
+
+    #[test]
+    fn the_wheel_on_the_body_outside_the_zone_does_nothing() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        point(&mut a, OUT_OF_ZONE, t + 10);
+        a.event(Event::Wheel(Hit::Body, 1.0), t + 20);
+        assert_eq!(a.state().vol[0], VOLUME_DEF);
+    }
+
+    #[test]
+    fn the_test_plays_the_chime_once_and_ends_by_itself() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        let fx = click(&mut a, Hit::Test, t);
+        assert!(fx.contains(&Effect::Test { volume: 60, nonstop: false }));
+        assert!(a.expanded(0, t).tools.unwrap().testing);
+        assert_eq!(a.next_wake(t), Some(t + CHIME_MS));
+        a.event(Event::Tick, t + CHIME_MS);
+        assert!(!a.expanded(0, t + CHIME_MS).tools.unwrap().testing);
+    }
+
+    #[test]
+    fn the_test_of_a_non_stop_sound_plays_beeps_for_two_seconds() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        click(&mut a, Hit::Mode, t);
+        let fx = click(&mut a, Hit::Test, t + 10);
+        assert!(fx.contains(&Effect::Test { volume: 60, nonstop: true }));
+        assert_eq!(a.next_wake(t + 10), Some(t + 10 + TEST_BEEPS_MS));
+    }
+
+    #[test]
+    fn a_click_on_a_sounding_test_stops_it_and_the_wheel_moves_its_level() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        click(&mut a, Hit::Test, t);
+        let fx = a.event(Event::Wheel(Hit::Body, 1.0), t + 100);
+        assert!(fx.contains(&Effect::Level(70)));
+        let fx = click(&mut a, Hit::Test, t + 200);
+        assert!(fx.contains(&Effect::StopTest));
+        assert!(!a.expanded(0, t + 200).tools.unwrap().testing);
+        let fx = a.event(Event::Wheel(Hit::Body, 1.0), t + 300);
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Level(_))));
+    }
+
+    #[test]
+    fn a_muted_bell_still_tests_the_level_and_a_level_of_zero_plays_nothing() {
+        let mut a = app();
+        let t = open_row(&mut a);
+        click(&mut a, Hit::Bell, t);
+        assert_eq!(a.expanded(0, t).bell, Bell::Off);
+        let fx = click(&mut a, Hit::Test, t + 10);
+        assert!(fx.contains(&Effect::Test { volume: 60, nonstop: false }));
+        click(&mut a, Hit::Test, t + 20);
+        for _ in 0..8 {
+            a.event(Event::Wheel(Hit::Bell, -1.0), t + 30);
+        }
+        assert_eq!(a.state().vol[0], 0);
+        let fx = click(&mut a, Hit::Test, t + 40);
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Test { .. })));
+    }
+
+    #[test]
+    fn a_non_stop_end_rings_the_alarm_once_and_one_click_clears_it() {
         let mut a = app();
         let t = open_expanded(&mut a);
-        a.event(Event::Wheel(Hit::Bell, 1.0), t + 10);
-        a.event(Event::Wheel(Hit::Bell, 1.0), t + 20);
-        assert_eq!(a.state().vol[0], 80);
-        assert_eq!(a.expanded(0, t + 30).bell, Bell::Level(80));
-        assert_eq!(a.next_wake(t + 30), Some(t + 20 + VOLUME_PREVIEW_DELAY_MS));
-        let fx = a.event(Event::Tick, t + 20 + VOLUME_PREVIEW_DELAY_MS);
-        assert!(fx.contains(&Effect::Chime { volume: 80 }));
-        assert_eq!(a.expanded(0, t + 1000).bell, Bell::On);
+        let end = non_stop_main(&mut a, t + 400);
+        point(&mut a, FAR, t + 500);
+        a.event(Event::Tick, t + 500 + EXPANDED_HIDE_MS);
+        let fx = a.event(Event::Tick, end);
+        assert_eq!(count(&fx, |f| matches!(f, Effect::Alarm { .. })), 1);
+        assert!(fx.contains(&Effect::Alarm { volume: Some(60) }));
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Chime { .. })), "the alarm takes the chime's place");
+        let fx = a.event(Event::Tick, end + 500);
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Alarm { .. })), "sent only when it changes");
+        point(&mut a, IN_PREVIEW, end + 600);
+        let fx = click(&mut a, Hit::Big, end + 700);
+        assert!(fx.contains(&Effect::Alarm { volume: None }));
+    }
+
+    #[test]
+    fn one_click_on_the_preview_hushes_both_ended_countdowns() {
+        let mut a = app();
+        let t = open_expanded(&mut a);
+        let end = non_stop_main(&mut a, t + 400);
+        click(&mut a, Hit::Other, t + 500);
+        click(&mut a, Hit::Mode, t + 520);
+        click(&mut a, Hit::Preset(2), t + 540);
+        click(&mut a, Hit::Start, t + 560);
+        point(&mut a, FAR, t + 600);
+        a.event(Event::Tick, t + 600 + EXPANDED_HIDE_MS);
+        let fx = a.event(Event::Tick, end + 100_000);
+        assert!(fx.contains(&Effect::Alarm { volume: Some(60) }));
+        assert_eq!(state_of(&a, Id::Main).kind, Kind::Finished);
+        assert_eq!(state_of(&a, Id::Second).kind, Kind::Finished);
+        point(&mut a, IN_PREVIEW, end + 100_500);
+        let fx = click(&mut a, Hit::Big, end + 100_600);
+        assert!(fx.contains(&Effect::Alarm { volume: None }));
+        assert_eq!(core::alarm(a.state()), None);
+    }
+
+    #[test]
+    fn any_accepted_click_in_expanded_hushes_the_alarm() {
+        let mut a = app();
+        let t = open_expanded(&mut a);
+        let end = non_stop_main(&mut a, t + 400);
+        let fx = a.event(Event::Tick, end);
+        assert!(fx.contains(&Effect::Alarm { volume: Some(60) }));
+        let fx = click(&mut a, Hit::Body, end + 100);
+        assert!(!fx.contains(&Effect::Alarm { volume: None }), "a click inside the guard time is not accepted");
+        let fx = click(&mut a, Hit::Body, end + CLICK_GUARD_MS);
+        assert!(fx.contains(&Effect::Alarm { volume: None }));
+    }
+
+    #[test]
+    fn the_alarm_follows_the_level_and_the_mode_while_it_rings() {
+        let mut a = app();
+        let t = open_expanded(&mut a);
+        let end = non_stop_main(&mut a, t + 400);
+        a.event(Event::Tick, end);
+        let fx = a.event(Event::Wheel(Hit::Bell, -1.0), end + 10);
+        assert!(fx.contains(&Effect::Alarm { volume: Some(50) }));
+        let fx = click(&mut a, Hit::Mode, end + CLICK_GUARD_MS);
+        assert!(fx.contains(&Effect::Alarm { volume: None }));
+    }
+
+    #[test]
+    fn an_alarm_that_starts_ends_a_test() {
+        let mut a = app();
+        let t = open_expanded(&mut a);
+        let end = non_stop_main(&mut a, t + 400);
+        click(&mut a, Hit::Test, end - 500);
+        let fx = a.event(Event::Tick, end);
+        assert!(fx.contains(&Effect::StopTest));
+        assert!(fx.contains(&Effect::Alarm { volume: Some(60) }));
+        assert!(!a.expanded(0, end).tools.is_some_and(|t| t.testing));
+    }
+
+    #[test]
+    fn after_a_boot_an_end_that_passed_rings_the_alarm_and_no_extra_chime() {
+        let mut a = app();
+        let t = open_expanded(&mut a);
+        non_stop_main(&mut a, t + 400);
+        let saved = a.saved(t + 410, WALL + 410);
+        let mut b = App::new(saved, 10, WALL + 410 + 26 * 60_000);
+        assert!(core::rings_nonstop(b.state(), Id::Main));
+        let mut fx = b.event(Event::Screen { w: 1707.0, h: 960.0 }, 10);
+        fx.extend(b.event(Event::Tick, 11));
+        assert!(fx.contains(&Effect::Alarm { volume: Some(60) }));
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Chime { .. })));
+    }
+
+    #[test]
+    fn an_exclusive_game_tells_the_sound_rules_before_the_panel() {
+        let mut a = app();
+        let fx = a.event(Event::Front { blocked: false, exclusive: true, covered: false }, 10);
+        assert!(a.state().game);
+        assert!(!fx.iter().any(|f| matches!(f, Effect::Alarm { .. })));
+        a.event(Event::Front { blocked: false, exclusive: false, covered: false }, 20);
+        assert!(!a.state().game);
+    }
+
+    #[test]
+    fn the_games_setting_is_saved_and_a_click_saves_the_mode() {
+        let mut a = app();
+        let fx = a.event(Event::SetGamesOnce(false), 5);
+        assert!(!a.state().games_once);
+        assert!(fx.contains(&Effect::Save));
+        let t = open_expanded(&mut a);
+        let fx = click(&mut a, Hit::Mode, t + 400);
+        assert!(fx.contains(&Effect::Save));
+        let text = a.saved(t + 500, WALL + 500).to_text();
+        assert!(text.contains("main_nonstop = true") && text.contains("second_nonstop = false") && text.contains("games_once = false"));
+        let b = App::new(Saved::from_text(&text), 0, WALL);
+        assert_eq!((b.state().nonstop, b.state().games_once), ([true, false], false));
+        assert!(Saved::from_text("").games_once);
+        assert!(Saved::from_text("games_once = maybe").games_once);
     }
 
     #[test]

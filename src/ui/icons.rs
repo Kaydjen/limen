@@ -20,6 +20,8 @@ pub enum Icon {
     Pin,
     Bell,
     BellOff,
+    Stop,
+    Infinity,
 }
 
 fn data(icon: Icon) -> &'static [&'static str] {
@@ -32,10 +34,13 @@ fn data(icon: Icon) -> &'static [&'static str] {
         Icon::Pin => &["M9 4.5h6l-.8 5 3 3.2v1.3H6.8v-1.3l3-3.2z", "M12 14.5v5"],
         Icon::Bell => &["M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z", "M10 20.5a2 2 0 0 0 4 0"],
         Icon::BellOff => &["M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z", "M10 20.5a2 2 0 0 0 4 0", "M3.5 3.5l17 17"],
+        // 8 px square with 1.5 px corners at the 18 px size, less half the stroke on each side
+        Icon::Stop => &["M8.667 7.517H15.333a1.15 1.15 0 0 1 1.15 1.15V15.333a1.15 1.15 0 0 1-1.15 1.15H8.667a1.15 1.15 0 0 1-1.15-1.15V8.667a1.15 1.15 0 0 1 1.15-1.15z"],
+        Icon::Infinity => &["M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4 2-2.6 3.6-4 5.5-4a4 4 0 0 1 0 8c-1.9 0-3.5-1.4-5.5-4"],
     }
 }
 
-const ALL: [Icon; 8] = [Icon::Play, Icon::Pause, Icon::Done, Icon::Plus, Icon::Reset, Icon::Pin, Icon::Bell, Icon::BellOff];
+const ALL: [Icon; 10] = [Icon::Play, Icon::Pause, Icon::Done, Icon::Plus, Icon::Reset, Icon::Pin, Icon::Bell, Icon::BellOff, Icon::Stop, Icon::Infinity];
 
 fn paths(icon: Icon) -> &'static [Path] {
     static CACHE: OnceLock<Vec<Vec<Path>>> = OnceLock::new();
@@ -127,7 +132,7 @@ impl Scan<'_> {
     }
 }
 
-/// Path data with M, L, H, V, A, Z in both cases; a command may be followed by several sets of numbers.
+/// Path data with M, L, H, V, C, A, Z in both cases; a command may be followed by several sets of numbers.
 fn parse(d: &str) -> Option<Path> {
     let mut sc = Scan { s: d.as_bytes(), i: 0 };
     let mut b = PathBuilder::new();
@@ -171,6 +176,11 @@ fn parse(d: &str) -> Option<Path> {
                 b'v' => {
                     y = oy + sc.number()?;
                     b.line_to(x, y);
+                }
+                b'c' => {
+                    let [x1, y1, x2, y2, nx, ny] = sc.nums()?;
+                    b.cubic_to(ox + x1, oy + y1, ox + x2, oy + y2, ox + nx, oy + ny);
+                    (x, y) = (ox + nx, oy + ny);
                 }
                 b'a' => {
                     let [rx, ry, rot, large, sweep, nx, ny] = sc.nums()?;
@@ -242,6 +252,17 @@ mod tests {
         let b = p.bounds();
         assert!((b.left() - 10.0).abs() < 0.01 && (b.right() - 14.0).abs() < 0.01);
         assert!((b.bottom() - 22.5).abs() < 0.05, "{}", b.bottom());
+    }
+
+    #[test]
+    fn the_infinity_loops_stay_on_the_grid_and_the_stop_is_centred() {
+        let b = paths(Icon::Infinity)[0].bounds();
+        assert!((b.left() - 2.5).abs() < 0.2 && (b.right() - 21.5).abs() < 0.2, "{b:?}");
+        assert!(b.top() >= 7.9 && b.bottom() <= 16.1, "{b:?}");
+        let s = paths(Icon::Stop)[0].bounds();
+        assert!((s.left() + s.right() - 24.0).abs() < 0.01 && (s.top() + s.bottom() - 24.0).abs() < 0.01);
+        // 8 px at the 18 px size = 10.67 grid units, stroke included
+        assert!((s.width() + 1.7 - 8.0 / 0.75).abs() < 0.05, "{}", s.width());
     }
 
     #[test]

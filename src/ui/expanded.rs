@@ -62,41 +62,58 @@ impl Renderer {
     fn top_row(&mut self, v: &Expanded, s: f32, pm: &mut Pixmap) {
         self.bell(v, s, pm);
         self.pin(v, s, pm);
-        if let Some(t) = &v.rings_at {
-            self.clock(t, s, pm);
+        // the ring time and the tools trade places by fading
+        let tools = v.tools.map_or(0.0, |t| t.alpha);
+        if let Some(t) = v.rings_at.as_deref().filter(|_| tools < 1.0) {
+            self.clock(t, 1.0 - tools, s, pm);
+        }
+        if let Some(t) = &v.tools {
+            self.tools(v, t, s, pm);
         }
     }
 
-    fn small_button(&self, v: &Expanded, hit: Hit, r: Rect, s: f32, pm: &mut Pixmap) -> bool {
+    fn small_button(&self, v: &Expanded, hit: Hit, r: Rect, alpha: f32, s: f32, pm: &mut Pixmap) -> bool {
         let hover = v.hover == Some(hit);
         if hover {
-            fill_rrect(pm, r, r.w / 2.0, WHITE, if v.pressed { 0.16 } else { 0.09 }, s);
+            fill_rrect(pm, r, r.w / 2.0, WHITE, alpha * if v.pressed { 0.16 } else { 0.09 }, s);
         }
         hover
     }
 
     fn bell(&mut self, v: &Expanded, s: f32, pm: &mut Pixmap) {
-        let hover = self.small_button(v, Hit::Bell, BELL, s, pm);
+        let hover = self.small_button(v, Hit::Bell, BELL, 1.0, s, pm);
         let ink = if hover { T1 } else { T3 };
         match v.bell {
             Bell::On => icons::draw(pm, Icon::Bell, (BELL.cx() - 9.0, BELL.cy() - 9.0), 18.0, false, ink, 1.0, s),
             Bell::Off => icons::draw(pm, Icon::BellOff, (BELL.cx() - 9.0, BELL.cy() - 9.0), 18.0, false, T4, 1.0, s),
-            Bell::Level(n) => self.fonts.draw(pm, Weight::Regular, &n.to_string(), CAP_EM * s, (BELL.cx() * s, BELL.cy() * s), ink, 1.0, false),
         }
     }
 
+    /// The test and mode buttons and the level, which take the ring time's place.
+    fn tools(&mut self, v: &Expanded, t: &Tools, s: f32, pm: &mut Pixmap) {
+        let a = t.alpha;
+        let hover = self.small_button(v, Hit::Test, TEST, a, s, pm);
+        let icon = if t.testing { Icon::Stop } else { Icon::Play };
+        icons::draw(pm, icon, (TEST.cx() - 9.0, TEST.cy() - 9.0), 18.0, t.testing, if hover { T1 } else { T3 }, a, s);
+        let hover = self.small_button(v, Hit::Mode, MODE, a, s, pm);
+        let ink = if hover || t.nonstop { T1 } else { T3 };
+        icons::draw(pm, Icon::Infinity, (MODE.cx() - 9.0, MODE.cy() - 9.0), 18.0, false, ink, a, s);
+        let ink = if v.bell == Bell::Off { T4 } else { T3 };
+        self.fonts.draw(pm, Weight::Regular, &format!("{}%", t.level), CLOCK_EM * s, (LEVEL_X * s, CLOCK_Y * s), ink, a, false);
+    }
+
     fn pin(&mut self, v: &Expanded, s: f32, pm: &mut Pixmap) {
-        let hover = self.small_button(v, Hit::Pin, PIN, s, pm);
+        let hover = self.small_button(v, Hit::Pin, PIN, 1.0, s, pm);
         let ink = if hover || v.pinned { T1 } else { T3 };
         icons::draw(pm, Icon::Pin, (PIN.cx() - 9.0, PIN.cy() - 9.0), 18.0, v.pinned, ink, 1.0, s);
     }
 
-    fn clock(&mut self, text: &str, s: f32, pm: &mut Pixmap) {
+    fn clock(&mut self, text: &str, alpha: f32, s: f32, pm: &mut Pixmap) {
         let em = CLOCK_EM * s;
         let w = self.fonts.width(Weight::Regular, text, em) / s;
         let left = EXPANDED_W / 2.0 - (11.0 + 4.0 + w) / 2.0;
-        icons::draw(pm, Icon::Bell, (left, CLOCK_Y - 5.5), 11.0, true, T3, 1.0, s);
-        self.fonts.draw(pm, Weight::Regular, text, em, ((left + 15.0 + w / 2.0) * s, CLOCK_Y * s), T3, 1.0, false);
+        icons::draw(pm, Icon::Bell, (left, CLOCK_Y - 5.5), 11.0, true, T3, alpha, s);
+        self.fonts.draw(pm, Weight::Regular, text, em, ((left + 15.0 + w / 2.0) * s, CLOCK_Y * s), T3, alpha, false);
     }
 
     fn ring(&mut self, v: &Expanded, kind: RingKind, digits: &str, part: f32, s: f32, pm: &mut Pixmap) {
