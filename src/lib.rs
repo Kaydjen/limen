@@ -1,6 +1,7 @@
 //! limen: a small desktop timer that lives behind the screen edge.
 
 pub mod app;
+pub mod backdrop;
 pub mod consts;
 pub mod core;
 pub mod geometry;
@@ -8,4 +9,5 @@ pub mod panel;
 pub mod picker;
 #[cfg(windows)]
 pub mod platform;
+pub mod ui;
 pub mod view;
