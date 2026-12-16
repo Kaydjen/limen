@@ -6,4 +6,6 @@ pub mod core;
 pub mod geometry;
 pub mod panel;
 pub mod picker;
+#[cfg(windows)]
+pub mod platform;
 pub mod view;

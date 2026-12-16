@@ -60,6 +60,8 @@ pub const VOLUME_PREVIEW_DELAY_MS: i64 = 220;
 pub const REPEAT_MS: i64 = 30_000;
 pub const REPEAT_MAX: u32 = 5;
 pub const REPEAT_FACTOR: f64 = 0.6;
+/// The sound goes to the output whose name starts with this; without it, to the default one.
+pub const SOUND_DEVICE: &str = "Voicemeeter VAIO3";
 
 pub const BLACK: Rgb = [0, 0, 0];
 pub const T1: Rgb = [0xf4, 0xf4, 0xf4];
