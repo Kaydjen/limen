@@ -52,6 +52,10 @@ pub enum Event {
     Exact,
     /// The screen reader has a result to take.
     ScreenRead,
+    /// One of our windows was asked to close.
+    Quit,
+    /// Windows is about to end the session or has ended it: save now.
+    EndSession,
 }
 
 pub(super) const WM_TRAY: u32 = WM_APP + 1;
@@ -187,6 +191,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_TIMECHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::TimeChanged),
         WM_TIMER => Some(Event::Timer(wp)),
         WM_SCREEN => Some(Event::ScreenRead),
+        WM_QUERYENDSESSION | WM_ENDSESSION if has_flag(hwnd, FLAG_HUB) => Some(Event::EndSession),
         WM_WTSSESSION_CHANGE => match wp as u32 {
             WTS_SESSION_LOCK => Some(Event::SessionLock),
             WTS_SESSION_UNLOCK => Some(Event::SessionUnlock),
@@ -211,6 +216,11 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_MOUSEACTIVATE && !has_flag(hwnd, FLAG_TYPING) {
         return MA_NOACTIVATE as LRESULT;
+    }
+    if msg == WM_CLOSE {
+        // the windows stay until the loop ends; only the loop decides to quit
+        push(Event::Quit);
+        return 0;
     }
     if let Some(e) = translate(hwnd, msg, wp, lp) {
         push(e);

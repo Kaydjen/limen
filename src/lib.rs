@@ -9,5 +9,7 @@ pub mod panel;
 pub mod picker;
 #[cfg(windows)]
 pub mod platform;
+#[cfg(windows)]
+pub mod shell;
 pub mod ui;
 pub mod view;

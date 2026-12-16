@@ -1,0 +1,186 @@
+//! Start and end: the state file, the tray, the monitor and the quit.
+
+use std::path::PathBuf;
+
+use super::cards::{Cards, Geo};
+use super::ground::Ground;
+use super::mouse::Mouse;
+use super::pointer::{Tip, Watch};
+use super::{Shell, now_ms, save};
+use crate::app::{App, Event, Saved};
+use crate::platform::windows::sound::Chime;
+use crate::platform::windows::timers::ExactTimer;
+use crate::platform::windows::{GameGate, Hub, ScreenReader, Tray, TrayAction, TrayMenu, input, keyboard, screen, system};
+use crate::ui;
+
+const STATE_FILE: &str = "state.txt";
+const TRAY_ICON_PX: u32 = 32;
+
+/// Straight alpha from a premultiplied picture.
+pub fn unpremultiply(rgba: &[u8]) -> Vec<u8> {
+    let mut out = rgba.to_vec();
+    for p in out.as_chunks_mut::<4>().0 {
+        let a = u32::from(p[3]);
+        if a != 0 && a != 255 {
+            for c in &mut p[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn state_path() -> Option<PathBuf> {
+    Some(system::state_dir()?.join(STATE_FILE))
+}
+
+/// A missing file means a first start.
+fn load(path: Option<&PathBuf>) -> (Option<Saved>, Option<String>) {
+    let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else { return (None, None) };
+    let (saved, monitor) = save::parse(&text);
+    (Some(saved), monitor)
+}
+
+impl Shell {
+    pub(super) fn new() -> Option<Shell> {
+        let hub = Hub::new()?;
+        let path = state_path();
+        let (saved, name) = load(path.as_ref());
+        let mon = screen::pick(&screen::monitors(), name.as_deref().unwrap_or(""))?;
+        let geo = Geo::of(&mon);
+        let (now, wall) = (now_ms(), system::wall_ms());
+        let saved = saved.unwrap_or_else(|| first_start(geo.scale));
+        let app = App::new(saved, now, wall);
+        let mut cards = Cards::new(geo);
+        cards.set_edge(app.place().edge);
+        let tray = Tray::new(&hub, &unpremultiply(ui::tray_icon(TRAY_ICON_PX).data()), TRAY_ICON_PX as i32, TRAY_ICON_PX as i32);
+        Some(Shell {
+            reader: ScreenReader::new(&hub),
+            hub,
+            chime: Chime::new(),
+            tray,
+            exact: ExactTimer::new(),
+            poll: None,
+            poll_ms: None,
+            app,
+            cards,
+            mouse: Mouse::default(),
+            ground: Ground::new(),
+            gate: GameGate::default(),
+            monitor: mon.name,
+            state_path: path,
+            locked: false,
+            display_off: false,
+            quit: false,
+            held: None,
+            pending_drag: None,
+            watch: Watch::default(),
+            tip: Tip::default(),
+            next_front: now,
+            cursor_hidden_since: None,
+            dirty: false,
+            last_write: now - save::WRITE_GAP_MS,
+            last_frame: None,
+            last_raise: now,
+            raise_pending: false,
+        })
+    }
+
+    pub(super) fn start(&mut self) {
+        let now = now_ms();
+        let s = self.cards.geo().screen();
+        self.feed(Event::Screen { w: s.w, h: s.h }, now);
+        self.feed(Event::Tick, now);
+        self.check_front(now);
+        self.sync_poll();
+    }
+
+    /// Everything we started is stopped and every held key and button given back.
+    pub(super) fn finish(&mut self) {
+        self.write_state(now_ms());
+        keyboard::release();
+        self.poll = None;
+        self.cards.destroy();
+        self.chime.stop();
+        system::keep_awake(false);
+        self.tray = None;
+    }
+
+    // ---- the state file ----
+
+    pub(super) fn write_due(&mut self, now: i64) {
+        let animating = self.cards.animating();
+        if save::next_write(self.dirty, self.last_write, now, animating).is_some_and(|t| now >= t) {
+            self.write_state(now);
+        }
+    }
+
+    pub(super) fn write_state(&mut self, now: i64) {
+        let Some(path) = self.state_path.as_ref() else { return };
+        let text = save::compose(&self.app.saved(now, system::wall_ms()), &self.monitor);
+        let _ = system::write_atomic(path, text.as_bytes());
+        (self.dirty, self.last_write) = (false, now);
+    }
+
+    // ---- monitor ----
+
+    /// The monitor changed its size, place or scale: find it again.
+    pub(super) fn refresh_monitor(&mut self, now: i64) {
+        let Some(m) = screen::find(&self.monitor) else { return };
+        let geo = Geo::of(&m);
+        if geo == self.cards.geo() {
+            return;
+        }
+        self.monitor = m.name;
+        self.cards.set_geo(geo);
+        let s = geo.screen();
+        self.feed(Event::Screen { w: s.w, h: s.h }, now);
+        if !self.game() {
+            self.redraw(now, false);
+        }
+    }
+
+    // ---- tray ----
+
+    pub(super) fn on_tray(&mut self, e: &input::Event, now: i64) {
+        let menu = TrayMenu { pinned: self.app.state().pinned, autostart: system::autostart_enabled() };
+        let action = self.tray.as_ref().and_then(|t| t.handle(e, menu));
+        match action {
+            Some(TrayAction::Call | TrayAction::Show) => self.call(now),
+            Some(TrayAction::TogglePin) => {
+                let pinned = !self.app.state().pinned;
+                self.feed(Event::SetPinned(pinned), now);
+            }
+            Some(TrayAction::ToggleAutostart) => {
+                let _ = if system::autostart_enabled() { system::autostart_remove() } else { system::autostart_set() };
+            }
+            Some(TrayAction::Quit) => self.quit = true,
+            None => {}
+        }
+    }
+
+    pub(super) fn call(&mut self, now: i64) {
+        if !self.game() {
+            self.feed(Event::Call, now);
+        }
+    }
+}
+
+/// A first start: clear of a taskbar on the right.
+fn first_start(scale: f32) -> Saved {
+    let mut saved = Saved::default();
+    saved.place.offset = save::first_offset(screen::taskbar(), scale);
+    saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn straight_alpha_restores_the_colour() {
+        assert_eq!(unpremultiply(&[50, 100, 0, 100]), vec![128, 255, 0, 100]);
+        assert_eq!(unpremultiply(&[9, 8, 7, 255]), vec![9, 8, 7, 255]);
+        assert_eq!(unpremultiply(&[0, 0, 0, 0]), vec![0, 0, 0, 0]);
+    }
+}

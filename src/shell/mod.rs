@@ -1,0 +1,249 @@
+//! The program: joins the app logic to the windows, the mouse, the screen and the clock.
+//! One thread; the screen reader is the only other one.
+
+mod anim;
+mod cards;
+mod effects;
+mod front;
+mod ground;
+mod keys;
+mod life;
+mod mouse;
+mod pointer;
+mod poll;
+mod save;
+mod scale;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use crate::app::{App, Event};
+use crate::platform::windows::sound::Chime;
+use crate::platform::windows::timers::{self, CoalescedTimer, ExactTimer};
+use crate::platform::windows::{
+    GameGate, Hub, ScreenReader, Tray, WinId, frame, input, keyboard, system,
+};
+use cards::Cards;
+use effects::Held;
+use ground::Ground;
+use mouse::Mouse;
+use pointer::{Tip, Watch};
+
+const POLL_TIMER: usize = 1;
+
+pub struct Shell {
+    hub: Hub,
+    reader: ScreenReader,
+    chime: Chime,
+    tray: Option<Tray>,
+    exact: Option<ExactTimer>,
+    poll: Option<CoalescedTimer>,
+    poll_ms: Option<u32>,
+    app: App,
+    cards: Cards,
+    mouse: Mouse,
+    ground: Ground,
+    gate: GameGate,
+    monitor: String,
+    state_path: Option<PathBuf>,
+    locked: bool,
+    display_off: bool,
+    quit: bool,
+    held: Option<Held>,
+    pending_drag: Option<(i32, i32)>,
+    watch: Watch,
+    tip: Tip,
+    next_front: i64,
+    cursor_hidden_since: Option<i64>,
+    dirty: bool,
+    last_write: i64,
+    last_frame: Option<i64>,
+    last_raise: i64,
+    raise_pending: bool,
+}
+
+pub fn now_ms() -> i64 {
+    system::monotonic_ms() as i64
+}
+
+/// Runs the program until it is told to quit.
+pub fn run() {
+    if let Some(mut shell) = Shell::new() {
+        shell.start();
+        shell.run_loop();
+        shell.finish();
+    }
+}
+
+impl Shell {
+    pub(super) fn game(&self) -> bool {
+        self.gate.active()
+    }
+
+    /// Nothing is looked at: the PC is locked, the display is off or a game owns the screen.
+    pub(super) fn suspended(&self) -> bool {
+        self.locked || self.display_off || self.game()
+    }
+
+    fn run_loop(&mut self) {
+        while !self.quit {
+            input::pump();
+            while let Some(e) = input::next() {
+                self.on_event(e);
+            }
+            self.on_time(now_ms());
+            if !self.quit {
+                self.sleep();
+            }
+        }
+    }
+
+    fn on_event(&mut self, e: input::Event) {
+        use input::Event as E;
+        let now = now_ms();
+        match e {
+            E::Timer(POLL_TIMER) => self.poll_pointer(now),
+            E::ScreenRead => self.on_ground_read(now),
+            E::MouseMove { .. } | E::MouseLeave { .. } | E::LeftDown { .. } | E::LeftUp { .. } | E::Wheel { .. } | E::CaptureLost { .. } => {
+                self.on_mouse(e, now);
+            }
+            E::KeyDown { vk, .. } => {
+                if let Some(k) = keys::from_vk(vk, keyboard::shift_down()) {
+                    self.feed(Event::Key(k), now);
+                }
+            }
+            E::Char { ch, .. } => {
+                if let Some(k) = keys::from_char(ch) {
+                    self.feed(Event::Key(k), now);
+                }
+            }
+            E::FocusLost { win } => self.on_focus_lost(win, now),
+            E::DisplayChanged | E::DpiChanged { .. } => self.refresh_monitor(now),
+            E::TimeChanged | E::Resume => self.feed(Event::Clock { wall_ms: system::wall_ms() }, now),
+            E::SessionLock | E::DisplayOff => self.set_suspended(e, true, now),
+            E::SessionUnlock | E::DisplayOn => self.set_suspended(e, false, now),
+            E::TaskbarCreated | E::TrayLeftClick | E::TrayRightClick => self.on_tray(&e, now),
+            E::SecondInstance => self.call(now),
+            E::Quit => self.quit = true,
+            E::EndSession => self.write_state(now),
+            E::Timer(_) | E::Exact => {}
+        }
+    }
+
+    fn on_focus_lost(&mut self, win: WinId, now: i64) {
+        if self.cards.expanded_id() == Some(win) {
+            keyboard::release();
+            self.feed(Event::FocusLost, now);
+        }
+    }
+
+    fn set_suspended(&mut self, e: input::Event, on: bool, now: i64) {
+        match e {
+            input::Event::SessionLock | input::Event::SessionUnlock => self.locked = on,
+            _ => self.display_off = on,
+        }
+        if on {
+            self.feed(Event::Pointer { pos: None, buttons: false }, now);
+        }
+    }
+
+    /// Everything that is due, in one place.
+    fn on_time(&mut self, now: i64) {
+        if self.app.next_wake(now).is_some_and(|t| t <= now) {
+            self.feed(Event::Tick, now);
+        }
+        if now >= self.next_front {
+            self.check_front(now);
+        }
+        self.ground_due(now);
+        self.release_held_due(now);
+        self.tip_due(now);
+        self.step_frame(now);
+        self.write_due(now);
+        self.sync_poll();
+    }
+
+    /// One frame of the motion: the dragged card, the reels, the windows.
+    fn step_frame(&mut self, now: i64) {
+        if let Some(p) = self.pending_drag.take() {
+            self.cards.drag_to(p, now);
+        }
+        if self.app.animating() && !self.game() {
+            let dt = self.last_frame.map_or(16, |t| now - t).max(1);
+            self.feed(Event::Animate(dt as f32), now);
+            self.last_frame = Some(now);
+        } else {
+            self.last_frame = None;
+        }
+        self.cards.tick(now);
+        if self.raise_pending && self.cards.visible() {
+            self.cards.raise();
+            (self.raise_pending, self.last_raise) = (false, now);
+        }
+        if !self.cards.animating() {
+            self.cards.release_idle();
+        }
+    }
+
+    fn sync_poll(&mut self) {
+        let input = poll::PollInput {
+            suspended: self.suspended(),
+            vis: self.app.vis(),
+            needs_pointer: self.app.needs_pointer(),
+            in_strip: self.watch.in_strip,
+        };
+        let want = poll::poll_rate(input);
+        if want == self.poll_ms {
+            return;
+        }
+        // The old timer goes first: it is killed by the same id the new one uses.
+        self.poll = None;
+        self.poll = want.map(|ms| CoalescedTimer::start(&self.hub, POLL_TIMER, ms, if ms >= poll::IDLE_MS { ms / 2 } else { 0 }));
+        self.poll_ms = want;
+        if want.is_none() {
+            self.watch.in_strip = false;
+        }
+    }
+
+    fn frame_mode(&self) -> bool {
+        !self.game() && (self.cards.animating() || self.app.animating())
+    }
+
+    /// The earliest moment something is due, if anything is.
+    fn next_deadline(&self, now: i64) -> Option<i64> {
+        let save = save::next_write(self.dirty, self.last_write, now, false);
+        [
+            self.app.next_wake(now),
+            Some(self.next_front),
+            self.ground.next_read(),
+            self.held.as_ref().map(|h| h.until),
+            self.tip_at(),
+            save,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn sleep(&mut self) {
+        if self.frame_mode() {
+            frame();
+            input::pump();
+            return;
+        }
+        let now = now_ms();
+        let at = self.next_deadline(now);
+        match (&self.exact, at) {
+            (Some(e), Some(t)) => {
+                e.arm((t - now).max(1) as u64);
+                timers::wait(None, Some(e));
+            }
+            (Some(e), None) => {
+                e.cancel();
+                timers::wait(None, Some(e));
+            }
+            (None, Some(t)) => timers::wait(Some(Instant::now() + Duration::from_millis((t - now).max(1) as u64)), None),
+            (None, None) => timers::wait(None, None),
+        }
+    }
+}

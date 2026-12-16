@@ -5,6 +5,7 @@
 use std::cell::Cell;
 
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
 
 use super::input::set_typing;
@@ -46,4 +47,19 @@ pub fn give_back() {
             SetForegroundWindow(previous);
         }
     }
+}
+
+/// Ends the typing state without touching the foreground: the user went to another window.
+pub fn release() {
+    let ours = OURS.with(|o| o.replace(std::ptr::null_mut()));
+    PREVIOUS.with(|p| p.set(std::ptr::null_mut()));
+    if !ours.is_null() {
+        set_typing(ours, false);
+    }
+}
+
+/// Whether Shift is held, as the message being handled saw it.
+pub fn shift_down() -> bool {
+    // SAFETY: a plain query.
+    unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }
 }
