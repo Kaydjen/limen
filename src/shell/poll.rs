@@ -4,7 +4,7 @@ use crate::panel::Vis;
 
 /// Period of the pointer poll while the panel is hidden and the pointer is elsewhere.
 pub const IDLE_MS: u32 = 100;
-/// Period while the pointer is in the strip or the panel needs to follow it.
+/// Period while the pointer is on the panel's edge or the panel needs to follow it.
 pub const ACTIVE_MS: u32 = 15;
 /// Period of the look at what is in front.
 pub const FRONT_MS: i64 = 500;
@@ -18,7 +18,7 @@ pub struct PollInput {
     pub vis: Vis,
     /// `App::needs_pointer`.
     pub needs_pointer: bool,
-    pub in_strip: bool,
+    pub in_edge: bool,
 }
 
 /// The poll period in ms, or `None` for no poll at all.
@@ -27,15 +27,15 @@ pub fn poll_rate(i: PollInput) -> Option<u32> {
         return None;
     }
     match i.vis {
-        Vis::Hidden if i.in_strip => Some(ACTIVE_MS),
+        Vis::Hidden if i.in_edge => Some(ACTIVE_MS),
         Vis::Hidden => Some(IDLE_MS),
         _ => i.needs_pointer.then_some(ACTIVE_MS),
     }
 }
 
 /// The buttons are only read where a press can matter.
-pub fn wants_buttons(vis: Vis, in_strip: bool) -> bool {
-    vis == Vis::Expanded || in_strip
+pub fn wants_buttons(vis: Vis, in_edge: bool) -> bool {
+    vis == Vis::Expanded || in_edge
 }
 
 pub fn front_interval(leaving_game: bool) -> i64 {
@@ -46,8 +46,8 @@ pub fn front_interval(leaving_game: bool) -> i64 {
 mod tests {
     use super::*;
 
-    fn input(vis: Vis, needs: bool, strip: bool) -> PollInput {
-        PollInput { suspended: false, vis, needs_pointer: needs, in_strip: strip }
+    fn input(vis: Vis, needs: bool, edge: bool) -> PollInput {
+        PollInput { suspended: false, vis, needs_pointer: needs, in_edge: edge }
     }
 
     #[test]

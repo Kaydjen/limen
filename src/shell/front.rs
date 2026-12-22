@@ -49,6 +49,7 @@ impl Shell {
         self.ground.cancel();
         self.pending_drag = None;
         self.mouse = Mouse::default();
+        self.watch.in_edge = false;
         self.watch.in_strip = false;
         keyboard::release();
         self.cards.destroy();

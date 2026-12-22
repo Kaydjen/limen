@@ -142,6 +142,16 @@ pub fn strip(place: &Place, screen: Screen) -> Bounds {
     }
 }
 
+/// The whole screen edge of `place`, `STRIP` thick.
+pub fn edge_strip(place: &Place, screen: Screen) -> Bounds {
+    match place.edge {
+        Edge::Bottom => Bounds { x0: 0.0, x1: screen.w, y0: screen.h - STRIP, y1: screen.h },
+        Edge::Top => Bounds { x0: 0.0, x1: screen.w, y0: 0.0, y1: STRIP },
+        Edge::Left => Bounds { x0: 0.0, x1: STRIP, y0: 0.0, y1: screen.h },
+        Edge::Right => Bounds { x0: screen.w - STRIP, x1: screen.w, y0: 0.0, y1: screen.h },
+    }
+}
+
 /// Which way a card travels to hide behind its edge.
 pub fn slide_offset(edge: Edge) -> (f32, f32) {
     match edge {
@@ -205,6 +215,8 @@ mod tests {
         assert_eq!((ex.x, ex.y, ex.w, ex.h), (1419.0, 656.0, 216.0, 296.0));
         let s = strip(&p, SCREEN);
         assert_eq!((s.x0, s.x1, s.y0, s.y1), (1495.0, 1635.0, 956.0, 960.0));
+        let e = edge_strip(&p, SCREEN);
+        assert_eq!((e.x0, e.x1, e.y0, e.y1), (0.0, 1707.0, 956.0, 960.0));
         let r = region(&p, pv, SCREEN);
         assert_eq!((r.x0, r.x1, r.y0, r.y1), (1495.0, 1635.0, 890.0, 960.0));
     }

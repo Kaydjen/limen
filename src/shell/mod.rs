@@ -190,7 +190,7 @@ impl Shell {
             suspended: self.suspended(),
             vis: self.app.vis(),
             needs_pointer: self.app.needs_pointer(),
-            in_strip: self.watch.in_strip,
+            in_edge: self.watch.in_edge,
         };
         let want = poll::poll_rate(input);
         if want == self.poll_ms {
@@ -201,6 +201,7 @@ impl Shell {
         self.poll = want.map(|ms| CoalescedTimer::start(&self.hub, POLL_TIMER, ms, if ms >= poll::IDLE_MS { ms / 2 } else { 0 }));
         self.poll_ms = want;
         if want.is_none() {
+            self.watch.in_edge = false;
             self.watch.in_strip = false;
         }
     }

@@ -689,6 +689,7 @@ impl App {
             exclusive: self.front.exclusive,
             covered: self.front.covered,
             typing: self.picker.editing().is_some() || self.picker.dragging() || self.panel_drag,
+            edge: geometry::edge_strip(&self.place, self.screen),
             strip: geometry::strip(&self.place, self.screen),
             preview_region: geometry::region(&self.place, pv, self.screen),
             expanded_region: geometry::region(&self.place, ex, self.screen),

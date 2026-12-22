@@ -27,6 +27,7 @@ pub struct Ctx {
     pub covered: bool,
     /// Typing or dragging inside the panel keeps it open.
     pub typing: bool,
+    pub edge: Bounds,
     pub strip: Bounds,
     pub preview_region: Bounds,
     pub expanded_region: Bounds,
@@ -35,6 +36,10 @@ pub struct Ctx {
 impl Ctx {
     fn hold_open(&self) -> bool {
         self.pinned || self.pending
+    }
+
+    fn in_edge(&self) -> bool {
+        self.pointer.is_some_and(|p| self.edge.contains(p))
     }
 
     fn in_strip(&self) -> bool {
@@ -51,8 +56,10 @@ impl Ctx {
 pub struct PanelSM {
     pub vis: Vis,
     dwell_at: Option<i64>,
+    /// The pointer has already dwelled on the panel's edge: crossing into `strip` opens at once.
+    edge_ready: bool,
     leave_at: Option<i64>,
-    /// The pointer entered the strip with a button down or after a click: it must leave first.
+    /// The pointer entered the edge with a button down or after a click: it must leave first.
     strip_cancel: bool,
     /// A panel opened by a call stays until the pointer has been in it, or until this time.
     hold_until: Option<i64>,
@@ -65,6 +72,7 @@ impl Default for PanelSM {
         PanelSM {
             vis: Vis::Hidden,
             dwell_at: None,
+            edge_ready: false,
             leave_at: None,
             strip_cancel: false,
             hold_until: None,
@@ -94,9 +102,10 @@ impl PanelSM {
         self.vis = vis;
         self.leave_at = None;
         self.dwell_at = None;
+        self.edge_ready = false;
         self.hold_until = None;
         if vis == Vis::Hidden {
-            self.strip_cancel = c.in_strip();
+            self.strip_cancel = c.in_edge();
         }
         self.reeval(c, now);
     }
@@ -122,27 +131,35 @@ impl PanelSM {
     }
 
     fn reeval_hidden(&mut self, c: &Ctx, now: i64) {
-        if !c.in_strip() {
+        if !c.in_edge() {
             self.strip_cancel = false;
             self.dwell_at = None;
-        } else if !self.strip_cancel && self.dwell_at.is_none() {
+            self.edge_ready = false;
+        } else if c.blocked {
+            self.dwell_at = None;
+            self.edge_ready = false;
+        } else if !self.strip_cancel {
             if c.buttons {
                 self.strip_cancel = true;
-            } else if !c.blocked {
+                self.dwell_at = None;
+                self.edge_ready = false;
+            } else if self.edge_ready {
+                if c.in_strip() {
+                    self.set_vis(c, now, Vis::Preview);
+                }
+            } else if self.dwell_at.is_none() {
                 self.dwell_at = Some(now + DWELL_MS);
             }
         }
-        if c.blocked {
-            self.dwell_at = None;
-        }
     }
 
-    /// A mouse button went down somewhere outside the panel's own windows, or in the strip.
+    /// A mouse button went down somewhere outside the panel's own windows, or on the edge.
     pub fn on_down(&mut self, c: &Ctx, now: i64) {
         if self.vis == Vis::Hidden {
-            if c.in_strip() {
+            if c.in_edge() {
                 self.strip_cancel = true;
                 self.dwell_at = None;
+                self.edge_ready = false;
             }
             return;
         }
@@ -168,8 +185,12 @@ impl PanelSM {
         }
         if self.dwell_at.is_some_and(|t| now >= t) {
             self.dwell_at = None;
-            if !c.blocked && !c.buttons && c.in_strip() {
-                self.set_vis(c, now, Vis::Preview);
+            if !c.blocked && !c.buttons && !self.strip_cancel && c.in_edge() {
+                if c.in_strip() {
+                    self.set_vis(c, now, Vis::Preview);
+                } else {
+                    self.edge_ready = true;
+                }
             }
         }
         if self.leave_at.is_some_and(|t| now >= t) {
@@ -236,9 +257,10 @@ impl PanelSM {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::geometry::{Place, Screen, Size, region, strip, rect};
+    use crate::geometry::{Place, Screen, Size, edge_strip, rect, region, strip};
 
     const SCREEN: Screen = Screen { w: 1707.0, h: 960.0 };
+    const IN_EDGE: (f32, f32) = (500.0, 958.0);
     const IN_STRIP: (f32, f32) = (1550.0, 958.0);
     const IN_PREVIEW: (f32, f32) = (1550.0, 910.0);
     const IN_EXPANDED: (f32, f32) = (1500.0, 700.0);
@@ -255,6 +277,7 @@ mod tests {
             exclusive: false,
             covered: false,
             typing: false,
+            edge: edge_strip(&p, SCREEN),
             strip: strip(&p, SCREEN),
             preview_region: region(&p, rect(&p, Size::preview(1), SCREEN), SCREEN),
             expanded_region: region(&p, rect(&p, Size::expanded(), SCREEN), SCREEN),
@@ -481,5 +504,41 @@ mod tests {
         assert!(!shown(Vis::Preview, &waiting).needs_pointer(&waiting));
         assert!(shown(Vis::Expanded, &pinned).needs_pointer(&pinned));
         assert!(PanelSM::default().needs_pointer(&pinned));
+    }
+
+    #[test]
+    fn dwelling_on_the_edge_and_sliding_into_the_strip_reveals_at_once() {
+        let mut sm = PanelSM::default();
+        let edge = ctx(Some(IN_EDGE));
+        sm.reeval(&edge, 0);
+        assert_eq!(sm.next_deadline(), Some(DWELL_MS));
+        sm.on_timer(&edge, DWELL_MS);
+        assert_eq!(sm.vis, Vis::Hidden);
+        assert_eq!(sm.next_deadline(), None);
+        // sliding along the edge into the strip opens immediately
+        sm.reeval(&ctx(Some(IN_STRIP)), DWELL_MS + 50);
+        assert_eq!(sm.vis, Vis::Preview);
+    }
+
+    #[test]
+    fn sliding_from_edge_into_strip_mid_dwell_keeps_the_original_deadline() {
+        let mut sm = PanelSM::default();
+        sm.reeval(&ctx(Some(IN_EDGE)), 0);
+        sm.reeval(&ctx(Some(IN_STRIP)), 80);
+        assert_eq!(sm.next_deadline(), Some(DWELL_MS));
+        sm.on_timer(&ctx(Some(IN_STRIP)), DWELL_MS);
+        assert_eq!(sm.vis, Vis::Preview);
+    }
+
+    #[test]
+    fn leaving_the_edge_clears_edge_readiness() {
+        let mut sm = PanelSM::default();
+        let edge = ctx(Some(IN_EDGE));
+        sm.reeval(&edge, 0);
+        sm.on_timer(&edge, DWELL_MS);
+        sm.reeval(&ctx(Some(FAR)), DWELL_MS + 10);
+        sm.reeval(&ctx(Some(IN_STRIP)), DWELL_MS + 20);
+        assert_eq!(sm.vis, Vis::Hidden);
+        assert_eq!(sm.next_deadline(), Some(DWELL_MS + 20 + DWELL_MS));
     }
 }

@@ -19,6 +19,7 @@ const TIP_LIFT: f32 = 20.0;
 
 #[derive(Default)]
 pub(super) struct Watch {
+    pub in_edge: bool,
     pub in_strip: bool,
     left: bool,
 }
@@ -42,19 +43,24 @@ impl Shell {
         let geo = self.cards.geo();
         let at = pointer::position();
         let logical = geo.point_to_logical(at);
-        let in_strip = geometry::strip(&self.app.place(), geo.screen()).contains(logical);
-        if in_strip && !self.watch.in_strip && self.app.vis() == Vis::Hidden {
-            self.check_front(now);
-            if !self.suspended() {
+        let place = self.app.place();
+        let in_edge = geometry::edge_strip(&place, geo.screen()).contains(logical);
+        let in_strip = geometry::strip(&place, geo.screen()).contains(logical);
+        if self.app.vis() == Vis::Hidden {
+            if (in_edge && !self.watch.in_edge) || (in_strip && !self.watch.in_strip) {
+                self.check_front(now);
+            }
+            if in_strip && !self.watch.in_strip && !self.suspended() {
                 self.request_ground();
             }
         }
+        self.watch.in_edge = in_edge;
         self.watch.in_strip = in_strip;
         if self.suspended() {
             return;
         }
         let vis = self.app.vis();
-        let left = if wants_buttons(vis, in_strip) { pointer::buttons().is_some_and(|b| b.left) } else { self.mouse.is_down() };
+        let left = if wants_buttons(vis, in_edge) { pointer::buttons().is_some_and(|b| b.left) } else { self.mouse.is_down() };
         self.feed(Event::Pointer { pos: Some(logical), buttons: left }, now);
         let outside = self.app.vis() == Vis::Expanded && !self.mouse.is_down() && !inside(&self.app.rects().1, logical);
         if left && !self.watch.left && outside {
