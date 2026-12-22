@@ -12,7 +12,9 @@ use windows_sys::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSet
 use windows_sys::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, RegisterHotKey, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_INSERT,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::util::{NAME, wide};
@@ -46,6 +48,8 @@ pub enum Event {
     TrayRightClick,
     /// A second copy of the program was started and asks this one to show itself.
     SecondInstance,
+    /// The global hotkey was pressed.
+    HotKey,
     /// A coalescable timer fired (its id).
     Timer(usize),
     /// The exact timer fired.
@@ -62,6 +66,7 @@ pub(super) const WM_TRAY: u32 = WM_APP + 1;
 pub(super) const WM_SCREEN: u32 = WM_APP + 2;
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const HOTKEY_ID: i32 = 1;
 const FLAG_TYPING: isize = 1;
 const FLAG_TRACKING: isize = 2;
 const FLAG_HUB: isize = 4;
@@ -190,6 +195,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
         WM_TIMECHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::TimeChanged),
         WM_TIMER => Some(Event::Timer(wp)),
+        WM_HOTKEY if wp as i32 == HOTKEY_ID => Some(Event::HotKey),
         WM_SCREEN => Some(Event::ScreenRead),
         WM_QUERYENDSESSION | WM_ENDSESSION if has_flag(hwnd, FLAG_HUB) => Some(Event::EndSession),
         WM_WTSSESSION_CHANGE => match wp as u32 {
@@ -262,6 +268,7 @@ pub(super) fn create_window(ex_style: u32, w: i32, h: i32) -> HWND {
 pub struct Hub {
     hwnd: HWND,
     power: isize,
+    hotkey: bool,
 }
 
 impl Hub {
@@ -276,7 +283,25 @@ impl Hub {
             WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
             RegisterPowerSettingNotification(hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
         };
-        Some(Hub { hwnd, power })
+        Some(Hub { hwnd, power, hotkey: false })
+    }
+
+    /// Registers or unregisters the global call hotkey (Numpad `0 / Ins` when NumLock is off).
+    pub fn set_hotkey(&mut self, on: bool) {
+        if self.hotkey == on {
+            return;
+        }
+        // SAFETY: `self.hwnd` is our own hub window; `HOTKEY_ID` is unique to it.
+        unsafe {
+            if on {
+                if RegisterHotKey(self.hwnd, HOTKEY_ID, MOD_NOREPEAT, u32::from(VK_INSERT)) != 0 {
+                    self.hotkey = true;
+                }
+            } else {
+                UnregisterHotKey(self.hwnd, HOTKEY_ID);
+                self.hotkey = false;
+            }
+        }
     }
 
     pub fn id(&self) -> WinId {
@@ -290,6 +315,7 @@ impl Hub {
 
 impl Drop for Hub {
     fn drop(&mut self) {
+        self.set_hotkey(false);
         // SAFETY: undoes what `new` did, on the same window.
         unsafe {
             if self.power != 0 {

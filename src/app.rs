@@ -45,6 +45,8 @@ pub enum Event {
     Clock { wall_ms: i64 },
     /// The tray or a second start asks for the panel.
     Call,
+    /// The global hotkey toggles the panel between hidden and shown.
+    Toggle,
     SetPinned(bool),
     SetGamesOnce(bool),
     /// The user drags the panel by hand.
@@ -906,6 +908,9 @@ impl App {
                 fx.push(Effect::Save);
             }
             Event::Call => self.panel(now, fx, |sm, c, now| sm.call(c, now)),
+            Event::Toggle => self.panel(now, fx, |sm, c, now| {
+                if sm.vis == Vis::Hidden { sm.call(c, now) } else { sm.close(c, now) }
+            }),
             Event::SetPinned(on) => self.dispatch(Msg::Pin(on), now, fx),
             Event::SetGamesOnce(on) => self.dispatch(Msg::GamesOnce(on), now, fx),
             Event::PanelDragged(active) => self.panel_drag = active,
@@ -1799,6 +1804,18 @@ mod tests {
         a.event(Event::Tick, 100 + CALLED_HOLD_MS);
         assert_eq!(a.vis(), Vis::Preview);
         a.event(Event::Tick, 100 + CALLED_HOLD_MS + PREVIEW_HIDE_MS);
+        assert_eq!(a.vis(), Vis::Hidden);
+    }
+
+    #[test]
+    fn toggle_shows_when_hidden_and_closes_when_visible() {
+        let mut a = app();
+        point(&mut a, FAR, 0);
+        let fx = a.event(Event::Toggle, 100);
+        assert!(fx.contains(&Effect::Show { card: Card::Preview, from_edge: true }));
+        assert_eq!(a.vis(), Vis::Preview);
+        let fx = a.event(Event::Toggle, 200);
+        assert!(fx.contains(&Effect::Hide));
         assert_eq!(a.vis(), Vis::Hidden);
     }
 

@@ -124,6 +124,7 @@ impl Shell {
             E::SessionUnlock | E::DisplayOn => self.set_suspended(e, false, now),
             E::TaskbarCreated | E::TrayLeftClick | E::TrayRightClick => self.on_tray(&e, now),
             E::SecondInstance => self.call(now),
+            E::HotKey => self.on_hotkey(now),
             E::Quit => self.quit = true,
             E::EndSession => self.write_state(now),
             E::Timer(_) | E::Exact => {}
@@ -186,6 +187,7 @@ impl Shell {
     }
 
     fn sync_poll(&mut self) {
+        self.hub.set_hotkey(!self.suspended());
         let input = poll::PollInput {
             suspended: self.suspended(),
             vis: self.app.vis(),

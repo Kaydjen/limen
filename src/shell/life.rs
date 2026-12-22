@@ -99,6 +99,7 @@ impl Shell {
     pub(super) fn finish(&mut self) {
         self.write_state(now_ms());
         keyboard::release();
+        self.hub.set_hotkey(false);
         self.poll = None;
         self.cards.destroy();
         self.sound.stop();
@@ -168,6 +169,17 @@ impl Shell {
         if !self.game() {
             self.feed(Event::Call, now);
         }
+    }
+
+    pub(super) fn on_hotkey(&mut self, now: i64) {
+        self.check_front(now);
+        if self.suspended() {
+            return;
+        }
+        if self.app.vis() == crate::panel::Vis::Hidden {
+            self.request_ground();
+        }
+        self.feed(Event::Toggle, now);
     }
 }
 
