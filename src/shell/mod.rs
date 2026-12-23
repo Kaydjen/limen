@@ -68,6 +68,8 @@ pub struct Shell {
     raise_pending: bool,
     /// What is shown changed since it was drawn.
     redraw_due: bool,
+    /// There was no state file: nobody has seen the panel yet.
+    first_run: bool,
 }
 
 pub fn now_ms() -> i64 {

@@ -49,6 +49,7 @@ impl Shell {
         let mon = screen::pick(&screen::monitors(), name.as_deref().unwrap_or(""))?;
         let geo = Geo::of(&mon);
         let (now, wall) = (now_ms(), system::wall_ms());
+        let first_run = saved.is_none();
         let saved = saved.unwrap_or_else(|| first_start(geo.scale));
         let app = App::new(saved, now, wall);
         let mut cards = Cards::new(geo);
@@ -86,6 +87,7 @@ impl Shell {
             last_raise: now,
             raise_pending: false,
             redraw_due: false,
+            first_run,
         })
     }
 
@@ -98,6 +100,11 @@ impl Shell {
         self.feed(Event::Screen { w: s.w, h: s.h }, now);
         self.feed(Event::Tick, now);
         self.check_front(now);
+        if self.first_run {
+            // a new user sees where the panel lives; written at once, so it happens only this time
+            self.write_state(now);
+            self.call(now);
+        }
         self.sync_poll();
     }
 
