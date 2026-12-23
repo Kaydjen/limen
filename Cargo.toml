@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 description = "A small desktop timer that lives behind the screen edge"
+license = "MIT"
+repository = "https://github.com/Kaydjen/limen"
 
 [lib]
 name = "limen"
@@ -16,6 +18,9 @@ path = "src/main.rs"
 [dependencies]
 tiny-skia = "0.11.4"
 ab_glyph = "0.2"
+
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
