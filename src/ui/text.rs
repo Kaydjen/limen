@@ -133,6 +133,12 @@ impl Fonts {
         out
     }
 
+    /// Distance (device px) from the middle of a line to its baseline at `em` device px.
+    pub fn below(&mut self, w: Weight, em: f32) -> f32 {
+        let scale = self.scale;
+        baseline_below_middle(self.face(w), em, scale)
+    }
+
     /// Mask of a glyph at `em` device px.
     pub fn glyph(&mut self, w: Weight, c: char, em: f32) -> &Glyph {
         self.face(w).mask(c, (em * SIZE_STEPS).round().max(1.0) as u32)

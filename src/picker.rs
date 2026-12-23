@@ -129,6 +129,23 @@ impl Picker {
         }
     }
 
+    /// Shows another value without turning.
+    pub fn jump(&mut self, secs: i64) {
+        self.reels = parts(secs).map(|v| Reel { pos: v as f32, to: v as f32 });
+        self.wheel_sum = 0.0;
+    }
+
+    /// Turns each reel to this value the short way; arming it is up to the caller.
+    pub fn turn_to(&mut self, secs: i64) {
+        let v = parts(secs);
+        for col in Col::ALL {
+            let r = &mut self.reels[col.index()];
+            let (at, size) = (round(r.to), col.size());
+            let d = modulo(v[col.index()] - at, size);
+            r.to = (at + if d > size / 2 { d - size } else { d }) as f32;
+        }
+    }
+
     pub fn animating(&self) -> bool {
         self.reels.iter().any(|r| (r.to - r.pos).abs() > 0.004)
     }
@@ -549,6 +566,18 @@ mod tests {
         r.p.edit(ID, Col::Minutes, true, 60);
         assert!(r.key(Key::Enter));
         assert!(r.p.editing().is_none());
+    }
+
+    #[test]
+    fn jump_shows_a_value_at_once_and_turn_to_goes_the_short_way() {
+        let mut p = Picker::default();
+        p.jump(3600 + 55 * 60);
+        assert_eq!(p.reels(), [1.0, 55.0, 0.0]);
+        assert!(!p.animating());
+        p.turn_to(5 * 60);
+        assert!(p.animating());
+        while p.frame(16.0) {}
+        assert_eq!(p.reels(), [0.0, 65.0, 0.0]);
     }
 
     #[test]

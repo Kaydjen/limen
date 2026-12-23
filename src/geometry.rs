@@ -212,7 +212,7 @@ mod tests {
         let pv2 = rect(&p, Size::preview(2), SCREEN);
         assert_eq!((pv2.x, pv2.y, pv2.h), (1495.0, 868.0, 66.0));
         let ex = rect(&p, Size::expanded(), SCREEN);
-        assert_eq!((ex.x, ex.y, ex.w, ex.h), (1419.0, 656.0, 216.0, 296.0));
+        assert_eq!((ex.x, ex.y, ex.w, ex.h), (1419.0, 668.0, 216.0, 284.0));
         let s = strip(&p, SCREEN);
         assert_eq!((s.x0, s.x1, s.y0, s.y1), (1495.0, 1635.0, 956.0, 960.0));
         let e = edge_strip(&p, SCREEN);
@@ -248,7 +248,7 @@ mod tests {
 
         let p = at(Edge::Right, Anchor::End, 60.0);
         let ex = rect(&p, Size::expanded(), SCREEN);
-        assert_eq!((ex.x, ex.y), (1483.0, 604.0));
+        assert_eq!((ex.x, ex.y), (1483.0, 616.0));
         let s = strip(&p, SCREEN);
         assert_eq!((s.x0, s.x1, s.y0, s.y1), (1703.0, 1707.0, 856.0, 900.0));
         let r = region(&p, rect(&p, Size::preview(1), SCREEN), SCREEN);

@@ -64,7 +64,6 @@ impl Shell {
         }
         if batch.hide {
             self.held = None;
-            self.clear_tip();
             self.cards.hide(now);
             return;
         }
@@ -108,6 +107,7 @@ impl Shell {
             Vis::Expanded => {
                 let view = self.app.expanded(local, now);
                 self.cards.update_expanded(&view, rects.1, keep, now);
+                self.cards.update_rounds(self.app.rounds(now).as_ref());
             }
             Vis::Hidden => {}
         }

@@ -37,16 +37,19 @@ pub const PREVIEW_H1: f32 = 44.0;
 pub const PREVIEW_H2: f32 = 66.0;
 pub const PREVIEW_GAP: f32 = 26.0;
 pub const EXPANDED_W: f32 = 216.0;
-pub const EXPANDED_H: f32 = 296.0;
+pub const EXPANDED_H: f32 = 284.0;
 pub const RING: f32 = 168.0;
 /// Height of one row of a reel.
 pub const ROW: f32 = 40.0;
 
 pub const DEF_MAIN_SECS: i64 = 25 * 60;
 pub const DEF_SECOND_SECS: i64 = 5 * 60;
-pub const PRESETS_MIN: [i64; 3] = [5, 15, 25];
+pub const PRESETS_DEF: [i64; 3] = [5 * 60, 15 * 60, 25 * 60];
 pub const MAX_SECS: i64 = 24 * 3600 - 1;
-pub const ADD_SECS: i64 = 300;
+/// One step of the wheel on a started timer: hours, minutes, seconds.
+pub const TURN_SECS: [i64; 3] = [3600, 60, 5];
+/// The wheel never leaves less than this.
+pub const MIN_LEFT_SECS: i64 = 5;
 pub const NEXT_SHORT_MIN: i64 = 25;
 pub const NEXT_LONG_MIN: i64 = 5;
 /// A countdown started with at least this many minutes counts as work.
@@ -54,12 +57,37 @@ pub const LONG_FROM_MIN: i64 = 15;
 
 pub const VOLUME_DEF: i64 = 60;
 pub const VOLUME_STEP: i64 = 10;
-/// The bell's row of tools closes this long after the pointer left its zone.
-pub const ROW_HIDE_MS: i64 = 400;
-pub const ROW_FADE_MS: i64 = 120;
-/// The zone that keeps the row open, from the card's top left corner.
-pub const ROW_ZONE_W: f32 = 108.0;
-pub const ROW_ZONE_H: f32 = 46.0;
+/// The level: its middle, and the part of the card on which the pointer opens the round buttons.
+pub const LEVEL_X: f32 = 30.0;
+pub const LEVEL_Y: f32 = 24.0;
+pub const LEVEL_ZONE_W: f32 = 68.0;
+pub const LEVEL_ZONE_H: f32 = 48.0;
+/// The round buttons: size, centre to the card's side, distance along a straight side,
+/// how far around them the pointer still keeps them.
+pub const ROUND_SIZE: f32 = 36.0;
+pub const ROUND_OFF: f32 = 28.0;
+pub const ROUND_STEP: f32 = 42.0;
+pub const ROUND_REACH: f32 = 10.0;
+/// The pointer rests on the level this long before they come out.
+pub const ROUND_OPEN_MS: i64 = 80;
+/// They go away this long after the pointer left.
+pub const ROUND_HIDE_MS: i64 = 400;
+pub const ROUND_FADE_MS: i64 = 120;
+pub const ROUND_MOVE_MS: i64 = 160;
+/// Each comes out this much later than the one before.
+pub const ROUND_LATE_MS: i64 = 30;
+/// The pointer on a dot switches to its timer after this.
+pub const DOT_MS: i64 = 60;
+
+/// A hint: when it shows; how soon after the last one it shows at once; to its button; to the
+/// screen edge; its height with the gap.
+pub const TIP_DELAY_MS: i64 = 400;
+pub const TIP_WARM_MS: i64 = 300;
+pub const TIP_FADE_MS: i64 = 100;
+pub const TIP_GAP: f32 = 5.0;
+pub const TIP_EDGE: f32 = 4.0;
+pub const TIP_OVER: f32 = 32.0;
+
 /// Length of the chime, and of the test of the non-stop sound.
 pub const CHIME_MS: i64 = 1200;
 pub const TEST_BEEPS_MS: i64 = 2000;
@@ -70,11 +98,15 @@ pub const REPEAT_FACTOR: f64 = 0.6;
 pub const SOUND_DEVICE: &str = "Voicemeeter VAIO3";
 
 pub const BLACK: Rgb = [0, 0, 0];
-pub const T1: Rgb = [0xf4, 0xf4, 0xf4];
-pub const T2: Rgb = [0xde, 0xde, 0xde];
-pub const T3: Rgb = [0x8a, 0x8a, 0x8a];
-pub const T4: Rgb = [0x5a, 0x5a, 0x5a];
 pub const ACCENT: Rgb = [0xe5, 0x38, 0x3b];
+pub const ACCENT_LOW: Rgb = [0x9c, 0x2a, 0x2d];
+/// Brightness on Expanded = the order in which the eye should meet things; 1 is also the colour under the pointer.
+pub const P1: Rgb = [0xf4, 0xf4, 0xf4];
+pub const P2: Rgb = [0xcf, 0xcf, 0xcf];
+pub const P3: Rgb = [0xa8, 0xa8, 0xa8];
+pub const P4: Rgb = [0x8a, 0x8a, 0x8a];
+pub const P5: Rgb = [0x74, 0x74, 0x74];
+pub const P6: Rgb = [0x58, 0x58, 0x58];
 pub const INK_ON_DARK: Rgb = [0xff, 0xff, 0xff];
 pub const DIM_ON_DARK: Rgb = [0xa6, 0xa6, 0xa6];
 pub const INK_ON_LIGHT: Rgb = [0, 0, 0];

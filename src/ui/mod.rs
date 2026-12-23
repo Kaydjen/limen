@@ -4,10 +4,13 @@ mod blur;
 mod expanded;
 mod extras;
 mod icons;
-mod layout;
+mod label;
+pub(crate) mod layout;
 mod preview;
-mod shapes;
+mod rounds;
+pub(crate) mod shapes;
 mod text;
+mod tips;
 
 use tiny_skia::Pixmap;
 
@@ -15,7 +18,9 @@ use text::Fonts;
 
 pub use ab_glyph::InvalidFont;
 pub use extras::{SHADOW_MARGIN, shadow, tray_icon};
-pub use layout::{hit_expanded, hit_preview, tooltip_text};
+pub use label::TIP_MARGIN;
+pub use layout::{button, hit_expanded, hit_preview};
+pub use tips::{place as place_tip, text as tip_text};
 
 /// Room (logical px) around the Preview card for the halo, which fades out about 24 px from the digits.
 pub const PREVIEW_MARGIN: f32 = 28.0;
@@ -26,12 +31,16 @@ pub struct Renderer {
     card: Option<((u32, u32, u32), Pixmap)>,
     /// Scratch picture of one reel.
     layer: Option<Pixmap>,
+    /// The blurred shadow of the window of a preset, for one pixmap size and scale.
+    pop_shadow: Option<((u32, u32, u32), Pixmap)>,
+    /// The blurred shadow of one round button, for one scale.
+    round_shadow: Option<(u32, Pixmap)>,
 }
 
 impl Renderer {
     /// Takes the font files as they are: weight 600 and weight 400.
     pub fn new(semibold: Vec<u8>, regular: Vec<u8>) -> Result<Renderer, InvalidFont> {
-        Ok(Renderer { fonts: Fonts::new(semibold, regular)?, card: None, layer: None })
+        Ok(Renderer { fonts: Fonts::new(semibold, regular)?, card: None, layer: None, pop_shadow: None, round_shadow: None })
     }
 
     /// Frees what drawing has kept: glyph masks and pictures. Everything is made again when needed.
@@ -39,11 +48,8 @@ impl Renderer {
         self.fonts.clear();
         self.card = None;
         self.layer = None;
-    }
-
-    /// A small label for a hover hint.
-    pub fn tooltip(&mut self, text: &str, scale: f32) -> Pixmap {
-        extras::tooltip(&mut self.fonts, text, scale)
+        self.pop_shadow = None;
+        self.round_shadow = None;
     }
 }
 
@@ -54,7 +60,9 @@ mod tests {
     use tiny_skia::Pixmap;
 
     use super::*;
+    use crate::arc::Arc;
     use crate::consts::*;
+    use crate::geometry::Rect as Area;
     use crate::view::*;
 
     fn renderer() -> Option<Renderer> {
@@ -83,29 +91,121 @@ mod tests {
         assert_eq!(alpha(-m + 1.0, 22.0), 0);
     }
 
+    fn expanded(main: Main) -> Expanded {
+        let sound = Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 0.0, open: false };
+        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0 }
+    }
+
+    fn ring() -> Expanded {
+        expanded(Main::Ring {
+            kind: RingKind::Running,
+            digits: "12:34".into(),
+            part: 0.5,
+            total: "25 m".into(),
+            rings_at: "14:44".into(),
+            next: None,
+            turned: None,
+        })
+    }
+
+    fn pick(rings_at: Option<&str>, pop: Option<Pop>) -> Expanded {
+        let presets = Faces::Unit(Col::Minutes, [5, 15, 25]);
+        expanded(Main::Pick { reels: [0.0, 25.0, 0.0], edit: None, rings_at: rings_at.map(str::to_string), presets, pop })
+    }
+
+    fn card(r: &mut Renderer, v: &Expanded, s: f32) -> Pixmap {
+        let mut pm = Pixmap::new((EXPANDED_W * s).round() as u32, (EXPANDED_H * s).round() as u32).unwrap();
+        r.draw_expanded(v, s, &mut pm);
+        pm
+    }
+
     #[test]
-    fn expanded_fills_its_card_and_tooltip_has_text() {
+    fn every_kind_of_card_is_drawn_and_drawn_again() {
         let Some(mut r) = renderer() else { return };
-        let v = Expanded {
-            main: Main::Ring { kind: RingKind::Running, digits: "12:34".into(), part: 0.5, next: None },
-            other: Other::Plus,
-            bell: Bell::On,
-            tools: None,
-            pinned: false,
-            rings_at: Some("14:44".into()),
-            hover: None,
-            pressed: false,
-            hover_mix: 0.0,
-        };
-        let mut pm = Pixmap::new((EXPANDED_W * 2.0) as u32, (EXPANDED_H * 2.0) as u32).unwrap();
-        r.draw_expanded(&v, 2.0, &mut pm);
-        assert_eq!(pm.pixel(216, 296).unwrap().alpha(), 255);
-        assert!(pm.data().chunks(4).any(|p| p[0] > 200), "the digits are drawn");
-        let tip = r.tooltip("Reset", 2.0);
-        assert_eq!(tip.height(), 48);
-        assert!(tip.data().chunks(4).any(|p| p[0] > 150));
-        r.clear_cache();
-        r.draw_expanded(&v, 2.0, &mut pm);
+        let window = |shown| pick(Some("14:44"), Some(Pop { preset: 0, is_default: false, shown }));
+        for v in [ring(), pick(None, None), pick(Some("12:05 AM"), None), window(0.5), window(1.0)] {
+            for s in [1.0, 2.25] {
+                let a = card(&mut r, &v, s);
+                assert_eq!(a.pixel((108.0 * s) as u32, (4.0 * s) as u32).unwrap().alpha(), 255);
+                assert_eq!(a.pixel(0, 0).unwrap().alpha(), 0, "the round corner stays clear");
+                assert!(a.data().chunks(4).any(|p| p[0] > 100), "something is written");
+                r.clear_cache();
+                assert!(a.data() == card(&mut r, &v, s).data(), "kept parts change nothing");
+            }
+        }
+    }
+
+    #[test]
+    fn the_window_of_a_preset_comes_over_the_reels() {
+        let Some(mut r) = renderer() else { return };
+        let v = |shown| pick(None, Some(Pop { preset: 1, is_default: true, shown }));
+        let at = |pm: &Pixmap| pm.pixel(20, 100).unwrap().red();
+        assert_eq!(at(&card(&mut r, &v(0.0), 1.0)), 0);
+        assert_eq!(at(&card(&mut r, &v(1.0), 1.0)), 0x12);
+        assert!((1..0x12).contains(&at(&card(&mut r, &v(0.5), 1.0))));
+    }
+
+    fn rounds(at: (f32, f32), out: f32, alpha: f32) -> Rounds {
+        let arc = Arc::layout(Area { x: at.0, y: at.1, w: EXPANDED_W, h: EXPANDED_H });
+        let sound = Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 1.0, open: true };
+        Rounds { arc, sound, alpha: [alpha; 3], out: [out; 3], hover: None }
+    }
+
+    #[test]
+    fn clicks_go_through_between_the_round_buttons() {
+        let Some(mut r) = renderer() else { return };
+        // around the corner, a column, a row
+        for place in [(400.0, 400.0), (400.0, 8.0), (8.0, 400.0)] {
+            for s in [1.0f32, 1.25, 1.5, 2.0, 2.25] {
+                let v = rounds(place, 1.0, 1.0);
+                let (pm, (x, y)) = r.rounds(&v, s);
+                let alpha = |(px, py): (f32, f32)| pm.pixel(((px - x) * s) as u32, ((py - y) * s) as u32).unwrap().alpha();
+                for i in 0..2 {
+                    let (a, b) = (v.arc.at[i], v.arc.at[i + 1]);
+                    assert_eq!(alpha(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)), 0, "{place:?} {s} {i}");
+                }
+                assert_eq!(alpha((v.arc.at[0].0, v.arc.at[0].1 + ROUND_SIZE / 2.0 + 2.0)), 0, "the shadow is not in this picture");
+                for &c in &v.arc.at {
+                    assert_eq!(alpha((c.0 + 12.0, c.1)), 255, "inside a button");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_round_buttons_keep_one_picture_while_they_move() {
+        let Some(mut r) = renderer() else { return };
+        for place in [(400.0, 400.0), (400.0, 8.0), (8.0, 400.0), (8.0, 8.0)] {
+            let (full, at) = r.rounds(&rounds(place, 1.0, 1.0), 2.25);
+            let shadow = r.round_shadows(&rounds(place, 1.0, 1.0), 2.25);
+            assert_eq!((shadow.width(), shadow.height()), (full.width(), full.height()));
+            for (out, alpha) in [(0.0, 1.0), (0.4, 0.5), (1.0, 0.0)] {
+                let (pm, there) = r.rounds(&rounds(place, out, alpha), 2.25);
+                assert_eq!((pm.width(), pm.height(), there), (full.width(), full.height(), at));
+                if alpha == 0.0 {
+                    assert!(pm.data().iter().all(|&b| b == 0));
+                }
+            }
+            // nothing is cut off at the sides of the picture
+            let w = shadow.width() as usize;
+            let edge = |i: usize| i < w || i >= w * (shadow.height() as usize - 1) || i.is_multiple_of(w) || i % w == w - 1;
+            assert!(shadow.data().chunks(4).enumerate().all(|(i, p)| !edge(i) || p[3] <= 2));
+        }
+    }
+
+    #[test]
+    fn a_hint_has_one_or_two_lines() {
+        let Some(mut r) = renderer() else { return };
+        let (w, h) = r.tip_size("Pin", None);
+        assert_eq!(h, 22.0);
+        assert!((30.0..40.0).contains(&w), "{w}");
+        let (w2, h2) = r.tip_size("Set 15 minutes", Some("Right-click to change"));
+        assert_eq!(h2, 35.0);
+        assert!(w2 > w);
+        let pm = r.tip("Pin", None, 2.0);
+        assert_eq!(pm.height(), ((h + 2.0 * TIP_MARGIN) * 2.0) as u32);
+        assert!(pm.data().chunks(4).any(|p| p[0] > 150), "it has text");
+        assert_eq!(pm.pixel(0, 0).unwrap().alpha(), 0);
     }
 
     #[test]

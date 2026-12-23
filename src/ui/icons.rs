@@ -9,38 +9,49 @@ use crate::consts::Rgb;
 
 const GRID: f32 = 24.0;
 const STROKE: f32 = 1.7;
+const ARROW_STROKE: f32 = 1.4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Play,
     Pause,
     Done,
-    Plus,
     Reset,
     Pin,
     Bell,
-    BellOff,
+    /// A filled square: drawn with `filled` it gets no stroke.
     Stop,
+    Note,
     Infinity,
+    /// The speaker with one wave, two waves, and crossed out.
+    SoundLow,
+    Sound,
+    SoundOff,
 }
+
+const SPEAKER: &str = "M4 9.5v5h3.5l4.5 4v-13l-4.5 4z";
 
 fn data(icon: Icon) -> &'static [&'static str] {
     match icon {
         Icon::Play => &["M8.5 5.5v13l10-6.5z"],
         Icon::Pause => &["M9 6v12M15 6v12"],
         Icon::Done => &["M5.5 12.5l4.2 4.2 8.8-9.2"],
-        Icon::Plus => &["M12 5.5v13M5.5 12h13"],
         Icon::Reset => &["M4.5 12a7.5 7.5 0 1 0 2.3-5.4", "M4.8 4.2v4.4h4.4"],
         Icon::Pin => &["M9 4.5h6l-.8 5 3 3.2v1.3H6.8v-1.3l3-3.2z", "M12 14.5v5"],
         Icon::Bell => &["M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z", "M10 20.5a2 2 0 0 0 4 0"],
-        Icon::BellOff => &["M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z", "M10 20.5a2 2 0 0 0 4 0", "M3.5 3.5l17 17"],
-        // 8 px square with 1.5 px corners at the 18 px size, less half the stroke on each side
-        Icon::Stop => &["M8.667 7.517H15.333a1.15 1.15 0 0 1 1.15 1.15V15.333a1.15 1.15 0 0 1-1.15 1.15H8.667a1.15 1.15 0 0 1-1.15-1.15V8.667a1.15 1.15 0 0 1 1.15-1.15z"],
+        // 8 px square with 1.5 px corners at the 18 px size
+        Icon::Stop => &["M8.667 6.667h6.666a2 2 0 0 1 2 2v6.666a2 2 0 0 1-2 2H8.667a2 2 0 0 1-2-2V8.667a2 2 0 0 1 2-2z"],
+        Icon::Note => &["M9.5 17.5V6l9-2v11.5", "M4.9 17.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0z", "M13.9 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0z"],
         Icon::Infinity => &["M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4 2-2.6 3.6-4 5.5-4a4 4 0 0 1 0 8c-1.9 0-3.5-1.4-5.5-4"],
+        Icon::SoundLow => &[SPEAKER, "M15.5 9.2a4 4 0 0 1 0 5.6"],
+        Icon::Sound => &[SPEAKER, "M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.5a7.8 7.8 0 0 1 0 11"],
+        Icon::SoundOff => &[SPEAKER, "M16 9.5l5 5M21 9.5l-5 5"],
     }
 }
 
-const ALL: [Icon; 10] = [Icon::Play, Icon::Pause, Icon::Done, Icon::Plus, Icon::Reset, Icon::Pin, Icon::Bell, Icon::BellOff, Icon::Stop, Icon::Infinity];
+const ALL: [Icon; 12] = [
+    Icon::Play, Icon::Pause, Icon::Done, Icon::Reset, Icon::Pin, Icon::Bell, Icon::Stop, Icon::Note, Icon::Infinity, Icon::SoundLow, Icon::Sound, Icon::SoundOff,
+];
 
 fn paths(icon: Icon) -> &'static [Path] {
     static CACHE: OnceLock<Vec<Vec<Path>>> = OnceLock::new();
@@ -59,8 +70,24 @@ pub fn draw(pm: &mut Pixmap, icon: Icon, (x, y): (f32, f32), size: f32, filled: 
         if filled {
             pm.fill_path(path, &ink, FillRule::Winding, transform, None);
         }
-        pm.stroke_path(path, &ink, &stroke, transform, None);
+        if !(filled && icon == Icon::Stop) {
+            pm.stroke_path(path, &ink, &stroke, transform, None);
+        }
     }
+}
+
+/// The small arrow that points where a value can go, in a box of 10 x 5 with its top left at `(x, y)`;
+/// `k` scales it, `s` maps logical px to the pixmap.
+pub fn arrow(pm: &mut Pixmap, up: bool, (x, y): (f32, f32), k: f32, rgb: Rgb, alpha: f32, s: f32) {
+    let (ends, tip) = if up { (4.0, 1.0) } else { (1.0, 4.0) };
+    let mut b = PathBuilder::new();
+    b.move_to(2.0, ends);
+    b.line_to(5.0, tip);
+    b.line_to(8.0, ends);
+    let Some(path) = b.finish() else { return };
+    let transform = Transform::from_scale(s, s).pre_translate(x, y).pre_scale(k, k);
+    let stroke = Stroke { width: ARROW_STROKE, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+    pm.stroke_path(&path, &paint(rgb, alpha), &stroke, transform, None);
 }
 
 /// An arc of a circle as a path: from `start` (radians, 0 = 3 o'clock, clockwise on screen) by `sweep`.
@@ -261,8 +288,8 @@ mod tests {
         assert!(b.top() >= 7.9 && b.bottom() <= 16.1, "{b:?}");
         let s = paths(Icon::Stop)[0].bounds();
         assert!((s.left() + s.right() - 24.0).abs() < 0.01 && (s.top() + s.bottom() - 24.0).abs() < 0.01);
-        // 8 px at the 18 px size = 10.67 grid units, stroke included
-        assert!((s.width() + 1.7 - 8.0 / 0.75).abs() < 0.05, "{}", s.width());
+        // 8 px at the 18 px size
+        assert!((s.width() - 8.0 / 0.75).abs() < 0.05, "{}", s.width());
     }
 
     #[test]

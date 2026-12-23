@@ -57,6 +57,11 @@ impl Tween {
         Tween { from, to, start, move_ms, fade_ms }
     }
 
+    /// The same motion for a window that keeps its size.
+    pub fn without_scale(self) -> Tween {
+        Tween { from: Pose { scale: 1.0, ..self.from }, to: Pose { scale: 1.0, ..self.to }, ..self }
+    }
+
     pub fn at(&self, now: i64) -> Pose {
         let moved = progress(now, self.start, self.move_ms);
         let eased = if moved <= 0.0 || moved >= 1.0 { moved } else { ease(moved) };

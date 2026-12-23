@@ -1,5 +1,6 @@
 //! What is on the panel right now: plain data that the app logic makes and the renderer draws.
 
+use crate::arc::Arc;
 use crate::consts::Rgb;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,6 +21,27 @@ impl Col {
     pub fn size(self) -> i64 {
         if self == Col::Hours { 24 } else { 60 }
     }
+
+    /// Seconds in one unit.
+    pub fn secs(self) -> i64 {
+        [3600, 60, 1][self.index()]
+    }
+}
+
+/// The round buttons beside the card, in the order in which they come out of the level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Round {
+    Mute,
+    Mode,
+    Test,
+}
+
+impl Round {
+    pub const ALL: [Round; 3] = [Round::Mute, Round::Mode, Round::Test];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Something under the pointer that reacts to it.
@@ -29,24 +51,36 @@ pub enum Hit {
     Big,
     /// Preview: the small second line.
     Sub,
-    Bell,
-    /// The bell's row, when it is open.
-    Test,
-    Mode,
+    /// The volume in the corner of the card.
+    Level,
+    Round(Round),
+    /// The timer of a dot: 0 = the main one.
+    Dot(usize),
     Pin,
-    Ring,
+    /// The ring of a started timer; the part whose digits are under the pointer, if any. No button: the panel is dragged by it.
+    Ring(Option<Col>),
     /// A reel and the row under the pointer: 0 = the middle number, -1 / 1 = its neighbours.
+    /// While the window of a preset is open, these are its reels.
     Reel(Col, i32),
     Start,
-    /// The other countdown, or "+".
-    Other,
-    /// Index into `PRESETS_MIN`.
     Preset(usize),
-    Reset,
-    Plus5,
+    /// Pause or resume.
+    Toggle,
+    Stop,
     Next,
+    Done,
+    /// Back to the default of the preset whose window is open.
+    PopReset,
+    /// Empty space of that window.
+    Pop,
     /// Empty space of Expanded: the panel can be dragged by it.
     Body,
+}
+
+impl Hit {
+    pub fn is_ring(self) -> bool {
+        matches!(self, Hit::Ring(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,28 +96,42 @@ pub struct Preview {
     pub sub: Option<(String, Ink)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Normal,
-    Dim,
-    Red,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bell {
-    On,
-    Off,
-}
-
-/// The bell's row when it is open or fading.
+/// The volume of the shown timer and what its round buttons say.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Tools {
-    /// The volume in percent.
-    pub level: i64,
+pub struct Sound {
+    pub percent: i64,
+    pub muted: bool,
     pub nonstop: bool,
     pub testing: bool,
-    /// 0..=1, how far the fade has come; the ring time fades the other way.
-    pub alpha: f32,
+    /// 0..=1, how far the level has grown under the pointer (eased).
+    pub grown: f32,
+    /// The round buttons are out; they may still be on their way.
+    pub open: bool,
+}
+
+impl Sound {
+    /// It will not ring.
+    pub fn off(&self) -> bool {
+        self.muted || self.percent == 0
+    }
+}
+
+/// The round buttons with the state of their motion, one entry per `Round`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rounds {
+    pub arc: Arc,
+    pub sound: Sound,
+    pub alpha: [f32; 3],
+    /// 0 = still at the level and small, 1 = at its place (eased).
+    pub out: [f32; 3],
+    pub hover: Option<Round>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dot {
+    Idle,
+    Busy,
+    Finished,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,6 +150,24 @@ pub enum RingKind {
     Finished,
 }
 
+/// The small window of a preset, over the reels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pop {
+    pub preset: usize,
+    pub is_default: bool,
+    /// 0..=1, how far it has come (eased).
+    pub shown: f32,
+}
+
+/// What the presets show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Faces {
+    /// All three are made of one unit: one number each.
+    Unit(Col, [i64; 3]),
+    /// Hours, minutes and seconds of each, from these seconds.
+    Full([i64; 3]),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Main {
     /// Nothing runs: three reels, presets and the start button.
@@ -109,36 +175,48 @@ pub enum Main {
         /// Position of each reel in rows; a whole number = that value is in the middle.
         reels: [f32; 3],
         edit: Option<Edit>,
-        can_start: bool,
+        /// Clock time at which it would ring if started now; `None` = no time is set, it cannot start.
+        rings_at: Option<String>,
+        presets: Faces,
+        pop: Option<Pop>,
     },
     Ring {
         kind: RingKind,
         digits: String,
         /// Share of the time left, 0..=1.
         part: f32,
+        /// For how long it was set, with what was added: "25 m".
+        total: String,
+        /// Clock time at which it rings or rang.
+        rings_at: String,
         /// Minutes of the next interval offered after the end.
         next: Option<i64>,
+        /// The digits that the wheel has just turned come in from this side; 1 = more.
+        turned: Option<Turned>,
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Other {
-    None,
-    Plus,
-    Digits(String, Tone),
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Turned {
+    pub col: Col,
+    pub dir: i64,
+    /// 0..=1 (eased).
+    pub t: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Expanded {
     pub main: Main,
-    pub other: Other,
-    pub bell: Bell,
-    pub tools: Option<Tools>,
+    pub sound: Sound,
+    /// The level and the pin have changed places (see `Arc::mirrored`).
+    pub mirrored: bool,
+    pub dots: [Dot; 2],
+    /// The dot of the timer that is shown.
+    pub shown: usize,
     pub pinned: bool,
-    /// Clock time at which the shown countdown rings or rang.
-    pub rings_at: Option<String>,
+    /// What is under the pointer, on the card or on a round button.
     pub hover: Option<Hit>,
     pub pressed: bool,
-    /// 0..=1, how far the hover colour of the ring or the start button has come.
+    /// 0..=1, how far the hover colour has come.
     pub hover_mix: f32,
 }

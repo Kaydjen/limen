@@ -1,4 +1,5 @@
-//! What a press, a move and a release add up to: a click, a drag of a reel or a drag of the panel.
+//! What a press, a move and a release add up to: a click, a drag of a reel or a drag of the panel;
+//! and what the right button does.
 //! No OS calls: the shell resolves what is under the pointer and passes it in.
 
 use crate::app::Card;
@@ -26,11 +27,18 @@ struct Down {
 #[derive(Default)]
 pub struct Mouse {
     down: Option<Down>,
+    /// What the right button went down on.
+    right: Option<Hit>,
 }
 
-/// Preview and the empty space of Expanded move the panel; everything else is a button.
+/// Preview, the empty space of Expanded and the ring move the panel; everything else is a button.
 fn grabs_panel(card: Card, hit: Hit) -> bool {
-    card == Card::Preview || hit == Hit::Body
+    card == Card::Preview || hit == Hit::Body || hit.is_ring()
+}
+
+/// The ring is one thing, whatever part of it is under the pointer.
+fn same(a: Hit, b: Hit) -> bool {
+    a == b || (a.is_ring() && b.is_ring())
 }
 
 impl Mouse {
@@ -50,6 +58,8 @@ impl Mouse {
 
     /// A press on something that reacts; a press on nothing is not remembered.
     pub fn press(&mut self, card: Card, hit: Option<Hit>, at: (i32, i32)) -> Vec<Act> {
+        // the left button takes over from the right one
+        self.right = None;
         let Some(hit) = hit else { return Vec::new() };
         self.down = Some(Down { card, hit, from: at, panel_drag: false });
         vec![Act::Press(hit)]
@@ -84,7 +94,7 @@ impl Mouse {
         if let Hit::Reel(col, _) = d.hit {
             acts.push(Act::DragReel { col, dy: (at.1 - d.from.1) as f32 / scale, done: true });
         }
-        if hit == Some(d.hit) {
+        if hit.is_some_and(|h| same(h, d.hit)) {
             acts.push(Act::Click(d.hit));
         }
         acts
@@ -92,12 +102,36 @@ impl Mouse {
 
     /// The mouse capture was taken away: whatever is going on ends where it is, without a click.
     pub fn lost(&mut self, at: (i32, i32), scale: f32) -> Vec<Act> {
+        self.right = None;
         let Some(d) = self.down.take() else { return Vec::new() };
         match d.hit {
             _ if d.panel_drag => vec![Act::PanelDrop],
             Hit::Reel(col, _) => vec![Act::DragReel { col, dy: (at.1 - d.from.1) as f32 / scale, done: true }],
             _ => Vec::new(),
         }
+    }
+}
+
+impl Mouse {
+    /// The right button works on Expanded only and not while the left one is held.
+    /// True when the press is remembered: the window then keeps the mouse until the release.
+    pub fn right_press(&mut self, card: Card, hit: Option<Hit>) -> bool {
+        if self.down.is_some() {
+            return false;
+        }
+        self.right = hit.filter(|_| card == Card::Expanded);
+        self.right.is_some()
+    }
+
+    /// `hit` is what is under the pointer now. `None` when no right press is being waited for,
+    /// else what was clicked, if the button came up over what it went down on.
+    pub fn right_release(&mut self, hit: Option<Hit>) -> Option<Option<Hit>> {
+        let pressed = self.right.take()?;
+        Some(hit.filter(|h| same(*h, pressed)).map(|_| pressed))
+    }
+
+    pub fn right_is_down(&self) -> bool {
+        self.right.is_some()
     }
 }
 
@@ -119,7 +153,7 @@ mod tests {
     fn releasing_on_another_thing_is_no_click() {
         let mut m = Mouse::default();
         m.press(Card::Expanded, Some(Hit::Start), (10, 10));
-        assert!(m.release(Some(Hit::Ring), (50, 10), 1.0).is_empty());
+        assert!(m.release(Some(Hit::Ring(None)), (50, 10), 1.0).is_empty());
         m.press(Card::Expanded, Some(Hit::Start), (10, 10));
         assert!(m.release(None, (500, 10), 1.0).is_empty());
     }
@@ -172,5 +206,76 @@ mod tests {
         m.moved((40, 0), 1.0);
         assert_eq!(m.lost((40, 0), 1.0), vec![Act::PanelDrop]);
         assert!(m.lost((0, 0), 1.0).is_empty());
+    }
+
+    const RING: Hit = Hit::Ring(Some(Col::Minutes));
+
+    #[test]
+    fn the_ring_drags_the_panel_also_when_the_part_under_the_pointer_changes() {
+        let mut m = Mouse::default();
+        m.press(Card::Expanded, Some(RING), (0, 0));
+        assert_eq!(m.moved((30, 0), 1.0), vec![Act::PanelDragStart, Act::PanelDragMove]);
+        assert_eq!(m.release(Some(Hit::Ring(None)), (30, 0), 1.0), vec![Act::PanelDrop]);
+    }
+
+    #[test]
+    fn a_short_press_on_the_ring_is_a_click_whatever_part_it_ends_on() {
+        let mut m = Mouse::default();
+        m.press(Card::Expanded, Some(RING), (0, 0));
+        assert!(m.moved((3, 0), 1.0).is_empty());
+        assert_eq!(m.release(Some(Hit::Ring(Some(Col::Seconds))), (3, 0), 1.0), vec![Act::Click(RING)]);
+    }
+
+    #[test]
+    fn a_press_on_a_round_button_never_drags() {
+        let mut m = Mouse::default();
+        let round = Hit::Round(crate::view::Round::Mute);
+        m.press(Card::Expanded, Some(round), (0, 0));
+        assert!(m.moved((40, 40), 1.0).is_empty());
+        assert_eq!(m.release(Some(round), (40, 40), 1.0), vec![Act::Click(round)]);
+    }
+
+    #[test]
+    fn the_right_button_clicks_what_it_went_down_and_came_up_on() {
+        let mut m = Mouse::default();
+        assert!(m.right_press(Card::Expanded, Some(Hit::Preset(1))));
+        assert!(m.right_is_down() && !m.is_down());
+        assert_eq!(m.right_release(Some(Hit::Preset(1))), Some(Some(Hit::Preset(1))));
+        assert!(!m.right_is_down());
+        m.right_press(Card::Expanded, Some(Hit::Preset(1)));
+        assert_eq!(m.right_release(Some(Hit::Preset(2))), Some(None));
+        m.right_press(Card::Expanded, Some(RING));
+        assert_eq!(m.right_release(Some(Hit::Ring(None))), Some(Some(RING)));
+        assert_eq!(m.right_release(Some(Hit::Body)), None, "no press, no release");
+    }
+
+    #[test]
+    fn the_right_button_does_nothing_on_preview_or_while_the_left_one_is_held() {
+        let mut m = Mouse::default();
+        assert!(!m.right_press(Card::Preview, Some(Hit::Big)));
+        assert_eq!(m.right_release(Some(Hit::Big)), None);
+        m.press(Card::Expanded, Some(Hit::Start), (0, 0));
+        assert!(!m.right_press(Card::Expanded, Some(Hit::Preset(0))));
+        assert_eq!(m.right_release(Some(Hit::Preset(0))), None);
+        assert_eq!(m.release(Some(Hit::Start), (0, 0), 1.0), vec![Act::Click(Hit::Start)]);
+    }
+
+    #[test]
+    fn a_left_press_cancels_a_held_right_button() {
+        let mut m = Mouse::default();
+        for hit in [Some(Hit::Start), None] {
+            m.right_press(Card::Expanded, Some(Hit::Preset(0)));
+            m.press(Card::Expanded, hit, (0, 0));
+            m.release(hit, (0, 0), 1.0);
+            assert_eq!(m.right_release(Some(Hit::Preset(0))), None);
+        }
+    }
+
+    #[test]
+    fn a_lost_capture_forgets_the_right_button() {
+        let mut m = Mouse::default();
+        m.right_press(Card::Expanded, Some(Hit::Preset(0)));
+        assert!(m.lost((0, 0), 1.0).is_empty());
+        assert!(!m.right_is_down());
     }
 }

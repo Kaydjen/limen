@@ -1,4 +1,4 @@
-//! The shadow of the Expanded card, the hint label and the tray icon.
+//! Shadows and the tray icon.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -7,7 +7,6 @@ use tiny_skia::{LineCap, Pixmap, Stroke, Transform};
 use super::blur;
 use super::icons;
 use super::shapes::{Rect, fill_rrect, paint};
-use super::text::{Fonts, Weight};
 use crate::consts::*;
 
 /// Room (logical px) around the card in the shadow picture; the shadow is invisible beyond it.
@@ -16,41 +15,28 @@ const SHADOW_DY: f32 = 10.0;
 const SHADOW_SIGMA: f32 = 17.0;
 const SHADOW_ALPHA: f32 = 0.42;
 
-const TIP_BG: Rgb = [0x14, 0x14, 0x14];
-const TIP_EM: f32 = 12.0;
-const TIP_H: f32 = 24.0;
-const TIP_PAD: f32 = 10.0;
-const TIP_RADIUS: f32 = 8.0;
-
 /// The shadow of the Expanded card alone: the card's place is left clear. Sized `EXPANDED_W` x `EXPANDED_H`
 /// plus `SHADOW_MARGIN` on every side, times `scale`.
 pub fn shadow(scale: f32) -> Pixmap {
     let (w, h) = (((EXPANDED_W + 2.0 * SHADOW_MARGIN) * scale).round() as u32, ((EXPANDED_H + 2.0 * SHADOW_MARGIN) * scale).round() as u32);
-    let mut shape = Pixmap::new(w, h).expect("the shadow has a size");
     let card = Rect::new(SHADOW_MARGIN, SHADOW_MARGIN, EXPANDED_W, EXPANDED_H);
-    fill_rrect(&mut shape, Rect { y: card.y + SHADOW_DY, ..card }, RADIUS, BLACK, 1.0, scale);
-    let mut a: Vec<f32> = shape.data().chunks(4).map(|p| p[3] as f32 / 255.0).collect();
-    blur::gaussian(&mut a, w as usize, h as usize, SHADOW_SIGMA * scale);
-    let mut hole = Pixmap::new(w, h).expect("the shadow has a size");
-    fill_rrect(&mut hole, card, RADIUS, BLACK, 1.0, scale);
-    for ((p, v), c) in shape.data_mut().chunks_mut(4).zip(&a).zip(hole.data().chunks(4)) {
-        let keep = 1.0 - c[3] as f32 / 255.0;
-        p.copy_from_slice(&[0, 0, 0, (v * SHADOW_ALPHA * keep * 255.0).round() as u8]);
-    }
-    shape
+    drop_shadow((w, h), card, RADIUS, SHADOW_DY, SHADOW_SIGMA, SHADOW_ALPHA, scale)
 }
 
-pub fn tooltip(fonts: &mut Fonts, text: &str, scale: f32) -> Pixmap {
-    fonts.scale = scale;
-    let em = TIP_EM * scale;
-    let tw = fonts.width(Weight::Regular, text, em) / scale;
-    let (w, h) = (tw + 2.0 * TIP_PAD, TIP_H);
-    let mut pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).expect("the label has a size");
-    let full = Rect::new(0.0, 0.0, pm.width() as f32 / scale, h);
-    fill_rrect(&mut pm, full, TIP_RADIUS, TIP_BG, 1.0, scale);
-    let cx = pm.width() as f32 / 2.0;
-    fonts.draw(&mut pm, Weight::Regular, text, em, (cx, h / 2.0 * scale), T2, 1.0, false);
-    pm
+/// A black shadow of a rounded rectangle in a picture of `w` x `h` device px, moved down by `dy`; the place
+/// of the rectangle itself is left clear. Lengths are logical px, `s` maps them to the picture.
+pub fn drop_shadow((w, h): (u32, u32), r: Rect, radius: f32, dy: f32, sigma: f32, alpha: f32, s: f32) -> Pixmap {
+    let mut shape = Pixmap::new(w.max(1), h.max(1)).expect("a shadow has a size");
+    fill_rrect(&mut shape, Rect { y: r.y + dy, ..r }, radius, BLACK, 1.0, s);
+    let mut a: Vec<f32> = shape.data().chunks(4).map(|p| p[3] as f32 / 255.0).collect();
+    blur::gaussian(&mut a, shape.width() as usize, shape.height() as usize, sigma * s);
+    let mut hole = Pixmap::new(shape.width(), shape.height()).expect("a shadow has a size");
+    fill_rrect(&mut hole, r, radius, BLACK, 1.0, s);
+    for ((p, v), c) in shape.data_mut().chunks_mut(4).zip(&a).zip(hole.data().chunks(4)) {
+        let keep = 1.0 - c[3] as f32 / 255.0;
+        p.copy_from_slice(&[0, 0, 0, (v * alpha * keep * 255.0).round() as u8]);
+    }
+    shape
 }
 
 /// A white ring with a gap, like the progress ring, on a clear background.

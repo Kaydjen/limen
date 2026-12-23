@@ -27,6 +27,8 @@ pub struct Ctx {
     pub covered: bool,
     /// Typing or dragging inside the panel keeps it open.
     pub typing: bool,
+    /// The pointer is on or between the open round buttons, which are part of Expanded.
+    pub beside: bool,
     pub edge: Bounds,
     pub strip: Bounds,
     pub preview_region: Bounds,
@@ -88,7 +90,7 @@ impl PanelSM {
     }
 
     fn in_region(&self, c: &Ctx) -> bool {
-        c.pointer.is_some_and(|p| self.region(c).contains(p))
+        (c.beside && self.vis == Vis::Expanded) || c.pointer.is_some_and(|p| self.region(c).contains(p))
     }
 
     fn hide_delay(&self) -> i64 {
@@ -277,6 +279,7 @@ mod tests {
             exclusive: false,
             covered: false,
             typing: false,
+            beside: false,
             edge: edge_strip(&p, SCREEN),
             strip: strip(&p, SCREEN),
             preview_region: region(&p, rect(&p, Size::preview(1), SCREEN), SCREEN),
@@ -293,6 +296,17 @@ mod tests {
         let mut sm = PanelSM::default();
         sm.set_vis(c, 0, vis);
         sm
+    }
+
+    #[test]
+    fn beside_counts_as_inside_for_expanded_only() {
+        let c = with(ctx(Some(FAR)), |c| c.beside = true);
+        let mut sm = shown(Vis::Expanded, &c);
+        assert_eq!(sm.next_deadline(), None);
+        sm.on_down(&c, 10);
+        assert_eq!(sm.vis, Vis::Expanded);
+        let sm = shown(Vis::Preview, &c);
+        assert_eq!(sm.next_deadline(), Some(PREVIEW_HIDE_MS));
     }
 
     #[test]

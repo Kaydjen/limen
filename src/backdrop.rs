@@ -6,7 +6,8 @@
 use std::sync::OnceLock;
 
 use crate::consts::*;
-use crate::view::{Ink, Tone};
+use crate::app::InkTone;
+use crate::view::Ink;
 
 /// Share of the background above this luminance decides "light"; white and black read equally well here.
 const MID_LUM: f32 = 0.18;
@@ -115,7 +116,7 @@ impl Chooser {
         self.lums.extend_from_slice(lums);
     }
 
-    pub fn ink(&mut self, line: usize, tone: Tone) -> Ink {
+    pub fn ink(&mut self, line: usize, tone: InkTone) -> Ink {
         let line = line.min(LINES - 1);
         let rgb = tone_rgb(self.light, tone);
         if self.lums.is_empty() {
@@ -131,12 +132,12 @@ impl Chooser {
     }
 }
 
-fn tone_rgb(light: bool, tone: Tone) -> Rgb {
+fn tone_rgb(light: bool, tone: InkTone) -> Rgb {
     let (ink, dim) = if light { (INK_ON_LIGHT, DIM_ON_LIGHT) } else { (INK_ON_DARK, DIM_ON_DARK) };
     match tone {
-        Tone::Normal => ink,
-        Tone::Dim => dim,
-        Tone::Red => ACCENT,
+        InkTone::Normal => ink,
+        InkTone::Paused => dim,
+        InkTone::Finished => ACCENT,
     }
 }
 
@@ -168,19 +169,19 @@ mod tests {
     #[test]
     fn first_choice_is_white_with_halo() {
         let mut c = Chooser::new();
-        assert_eq!(c.ink(0, Tone::Normal), Ink { rgb: INK_ON_DARK, halo: true });
-        assert_eq!(c.ink(1, Tone::Dim), Ink { rgb: DIM_ON_DARK, halo: true });
+        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_DARK, halo: true });
+        assert_eq!(c.ink(1, InkTone::Paused), Ink { rgb: DIM_ON_DARK, halo: true });
     }
 
     #[test]
     fn flat_backgrounds() {
         let mut c = Chooser::new();
         c.update(&[0.006]);
-        assert_eq!(c.ink(0, Tone::Normal), Ink { rgb: INK_ON_DARK, halo: false });
+        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_DARK, halo: false });
         c.update(&[0.85]);
-        assert_eq!(c.ink(0, Tone::Normal), Ink { rgb: INK_ON_LIGHT, halo: false });
-        assert_eq!(c.ink(0, Tone::Dim), Ink { rgb: DIM_ON_LIGHT, halo: false });
-        assert_eq!(c.ink(0, Tone::Red), Ink { rgb: ACCENT, halo: false });
+        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_LIGHT, halo: false });
+        assert_eq!(c.ink(0, InkTone::Paused), Ink { rgb: DIM_ON_LIGHT, halo: false });
+        assert_eq!(c.ink(0, InkTone::Finished), Ink { rgb: ACCENT, halo: false });
     }
 
     #[test]
@@ -188,7 +189,7 @@ mod tests {
         let mut c = Chooser::new();
         let lums: Vec<f32> = (0..100).map(|i| if i < 45 { 0.9 } else { 0.01 }).collect();
         c.update(&lums);
-        let ink = c.ink(0, Tone::Normal);
+        let ink = c.ink(0, InkTone::Normal);
         assert!(ink.halo);
         assert_eq!(ink.rgb, INK_ON_DARK);
     }
@@ -216,31 +217,31 @@ mod tests {
         // of a new halo (19 %), but is kept once the halo is on (above 11 %).
         let lums = |bad: usize| -> Vec<f32> { (0..100).map(|i| if i < bad { 0.8 } else { 0.01 }).collect() };
         c.update(&lums(2));
-        assert!(!c.ink(0, Tone::Normal).halo);
+        assert!(!c.ink(0, InkTone::Normal).halo);
         c.update(&lums(17));
-        assert!(!c.ink(0, Tone::Normal).halo);
+        assert!(!c.ink(0, InkTone::Normal).halo);
         c.update(&lums(25));
-        assert!(c.ink(0, Tone::Normal).halo);
+        assert!(c.ink(0, InkTone::Normal).halo);
         c.update(&lums(17));
-        assert!(c.ink(0, Tone::Normal).halo);
+        assert!(c.ink(0, InkTone::Normal).halo);
         c.update(&lums(8));
-        assert!(!c.ink(0, Tone::Normal).halo);
+        assert!(!c.ink(0, InkTone::Normal).halo);
     }
 
     #[test]
     fn lines_keep_their_own_halo() {
         let mut c = Chooser::new();
         c.update(&[0.01; 100]);
-        assert!(!c.ink(0, Tone::Normal).halo);
-        assert!(!c.ink(1, Tone::Normal).halo);
+        assert!(!c.ink(0, InkTone::Normal).halo);
+        assert!(!c.ink(1, InkTone::Normal).halo);
         c.update(&(0..100).map(|i| if i < 15 { 0.8 } else { 0.01 }).collect::<Vec<_>>());
         // White ink: 15 % bad, a new halo needs 19 %.
-        assert!(!c.ink(0, Tone::Normal).halo);
+        assert!(!c.ink(0, InkTone::Normal).halo);
         c.update(&(0..100).map(|i| if i < 25 { 0.8 } else { 0.01 }).collect::<Vec<_>>());
-        assert!(c.ink(0, Tone::Normal).halo);
+        assert!(c.ink(0, InkTone::Normal).halo);
         c.update(&(0..100).map(|i| if i < 15 { 0.8 } else { 0.01 }).collect::<Vec<_>>());
-        assert!(c.ink(0, Tone::Normal).halo);
-        assert!(!c.ink(1, Tone::Normal).halo);
+        assert!(c.ink(0, InkTone::Normal).halo);
+        assert!(!c.ink(1, InkTone::Normal).halo);
     }
 
     #[test]
@@ -297,7 +298,7 @@ mod tests {
     fn choice(lums: &[f32]) -> (bool, Ink) {
         let mut c = Chooser::new();
         c.update(lums);
-        (c.is_light(), c.ink(0, Tone::Normal))
+        (c.is_light(), c.ink(0, InkTone::Normal))
     }
 
     #[test]
@@ -348,8 +349,8 @@ mod tests {
             let screen = over(&bg, &ours);
             let lums = recover(&screen, &ours, &mask, 2).expect("enough pixels");
             chooser.update(&lums);
-            halos.push(chooser.ink(0, Tone::Normal).halo);
-            on = chooser.ink(0, Tone::Normal).halo;
+            halos.push(chooser.ink(0, InkTone::Normal).halo);
+            on = chooser.ink(0, InkTone::Normal).halo;
         }
         assert!(halos.windows(2).all(|p| p[0] == p[1]), "{halos:?}");
     }

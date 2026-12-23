@@ -28,6 +28,8 @@ pub enum Event {
     MouseLeave { win: WinId },
     LeftDown { win: WinId, x: i32, y: i32 },
     LeftUp { win: WinId, x: i32, y: i32 },
+    RightDown { win: WinId, x: i32, y: i32 },
+    RightUp { win: WinId, x: i32, y: i32 },
     /// `delta` is in 1/120 of a notch and may be smaller than a notch; `x`, `y` are screen px.
     Wheel { win: WinId, x: i32, y: i32, delta: i32 },
     CaptureLost { win: WinId },
@@ -38,6 +40,8 @@ pub enum Event {
     DisplayChanged,
     /// The PC's clock or time zone was set.
     TimeChanged,
+    /// A setting of the system changed, the way it shows the time among others.
+    SettingChanged,
     SessionLock,
     SessionUnlock,
     DisplayOn,
@@ -186,14 +190,18 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         }
         WM_LBUTTONDOWN => Some(Event::LeftDown { win, x, y }),
         WM_LBUTTONUP => Some(Event::LeftUp { win, x, y }),
+        WM_RBUTTONDOWN => Some(Event::RightDown { win, x, y }),
+        WM_RBUTTONUP => Some(Event::RightUp { win, x, y }),
         WM_MOUSEWHEEL => Some(Event::Wheel { win, x, y, delta: wheel_delta(wp) }),
-        WM_CAPTURECHANGED => Some(Event::CaptureLost { win }),
+        // taking the capture again in the window that has it is no loss
+        WM_CAPTURECHANGED if lp != hwnd as LPARAM => Some(Event::CaptureLost { win }),
         WM_KEYDOWN => Some(Event::KeyDown { win, vk: wp as u32 }),
         WM_CHAR => char_event(win, wp as u16),
         WM_KILLFOCUS => Some(Event::FocusLost { win }),
         WM_DPICHANGED => Some(Event::DpiChanged { win, dpi: (wp & 0xFFFF) as u32 }),
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
         WM_TIMECHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::TimeChanged),
+        WM_SETTINGCHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::SettingChanged),
         WM_TIMER => Some(Event::Timer(wp)),
         WM_HOTKEY if wp as i32 == HOTKEY_ID => Some(Event::HotKey),
         WM_SCREEN => Some(Event::ScreenRead),

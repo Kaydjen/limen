@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::cards::{Cards, Geo};
 use super::ground::Ground;
 use super::mouse::Mouse;
-use super::pointer::{Tip, Watch};
+use super::pointer::Watch;
 use super::{Shell, now_ms, save};
 use crate::app::{App, Event, Saved};
 use crate::platform::windows::sound::Sound;
@@ -75,7 +75,8 @@ impl Shell {
             held: None,
             pending_drag: None,
             watch: Watch::default(),
-            tip: Tip::default(),
+            tip: None,
+            h12: false,
             next_front: now,
             cursor_hidden_since: None,
             dirty: false,
@@ -88,6 +89,9 @@ impl Shell {
 
     pub(super) fn start(&mut self) {
         let now = now_ms();
+        // before anything is drawn
+        self.h12 = system::clock_h12();
+        self.feed(Event::TimeFormat { h12: self.h12 }, now);
         let s = self.cards.geo().screen();
         self.feed(Event::Screen { w: s.w, h: s.h }, now);
         self.feed(Event::Tick, now);
@@ -123,6 +127,17 @@ impl Shell {
         (self.dirty, self.last_write) = (false, now);
     }
 
+    // ---- the system's settings ----
+
+    /// A setting of the system changed: the way it shows the time may be another one now.
+    pub(super) fn read_time_format(&mut self, now: i64) {
+        let h12 = system::clock_h12();
+        if h12 != self.h12 {
+            self.h12 = h12;
+            self.feed(Event::TimeFormat { h12 }, now);
+        }
+    }
+
     // ---- monitor ----
 
     /// The monitor changed its size, place or scale: find it again.
@@ -134,6 +149,7 @@ impl Shell {
         }
         self.monitor = m.name;
         self.cards.set_geo(geo);
+        self.tip = None;
         let s = geo.screen();
         self.feed(Event::Screen { w: s.w, h: s.h }, now);
         if !self.game() {

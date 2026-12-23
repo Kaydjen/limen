@@ -8,8 +8,8 @@ use crate::app::Card;
 use crate::consts::*;
 use crate::geometry::{self, Edge, Rect, Screen};
 use crate::platform::windows::{Layer, Monitor, WinId, system};
-use crate::ui::{self, PREVIEW_MARGIN, Renderer, SHADOW_MARGIN};
-use crate::view;
+use crate::ui::{self, PREVIEW_MARGIN, Renderer, SHADOW_MARGIN, TIP_MARGIN};
+use crate::view::{self, Hit};
 
 /// Where a monitor is and how big its logical pixel is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +74,8 @@ struct Slot {
     /// There is a picture, here or in the window's buffer.
     has_pic: bool,
     size: (i32, i32),
+    /// Round buttons only: the picture's corner from the card's, device px.
+    offset: (i32, i32),
     /// Screen px of the picture's top left corner at rest.
     rest: (i32, i32),
     tween: Tween,
@@ -94,6 +96,7 @@ impl Slot {
             pic: Vec::new(),
             has_pic: false,
             size: (0, 0),
+            offset: (0, 0),
             rest: (0, 0),
             tween: Tween::new(GONE, GONE, 0, 0, 0),
             on: false,
@@ -147,6 +150,7 @@ impl Slot {
 
     fn present(&mut self, now: i64, scratch: &mut Vec<u8>) {
         if !self.has_pic {
+            self.settled = true;
             return;
         }
         if !self.on && self.tween.target().alpha <= 0.0 && self.tween.done(now) {
@@ -202,6 +206,7 @@ impl Slot {
         }
         self.forget();
         self.fresh = false;
+        self.settled = true;
     }
 
     /// The picture has to be drawn again.
@@ -217,6 +222,12 @@ impl Slot {
         self.settled = true;
     }
 
+    /// Screen px of the picture's top left corner now.
+    fn at(&self, now: i64) -> (i32, i32) {
+        let pose = self.tween.at(now);
+        (self.rest.0 + pose.dx.round() as i32, self.rest.1 + pose.dy.round() as i32)
+    }
+
     fn id(&self) -> Option<WinId> {
         self.layer.as_ref().map(Layer::id)
     }
@@ -228,6 +239,27 @@ impl Slot {
     }
 }
 
+// The windows of the panel, from the bottom one up: their places in `Cards::slots`.
+const SHADOW: usize = 0;
+const PREVIEW: usize = 1;
+const EXPANDED: usize = 2;
+const ROUND_SHADOWS: usize = 3;
+const ROUNDS: usize = 4;
+const TIP: usize = 5;
+const WINDOWS: usize = 6;
+
+/// The mouse goes through the shadows and the hint.
+fn windows() -> [Slot; WINDOWS] {
+    std::array::from_fn(|i| Slot::new(matches!(i, SHADOW | ROUND_SHADOWS | TIP)))
+}
+
+fn card_slot(card: Card) -> usize {
+    if card == Card::Preview { PREVIEW } else { EXPANDED }
+}
+
+/// What a hint says and the screen px of its picture's top left corner.
+type TipShown = (String, Option<&'static str>, (i32, i32));
+
 struct Drag {
     card: Card,
     from: (i32, i32),
@@ -238,15 +270,14 @@ pub struct Cards {
     geo: Geo,
     edge: Edge,
     renderer: Option<Renderer>,
-    preview: Slot,
-    expanded: Slot,
-    shadow: Slot,
-    tip: Slot,
+    slots: [Slot; WINDOWS],
     scratch: Vec<u8>,
     /// Alpha of the halo picture and what it was drawn for.
     halo_mask: Option<(view::Preview, (i32, i32), Vec<u8>)>,
     seen_preview: Option<view::Preview>,
     seen_expanded: Option<view::Expanded>,
+    seen_rounds: Option<view::Rounds>,
+    seen_tip: Option<TipShown>,
     /// The Preview card's place in its picture, device px.
     preview_inset: (i32, i32),
     rects: (Rect, Rect),
@@ -273,14 +304,13 @@ impl Cards {
             geo,
             edge: Edge::Bottom,
             renderer: None,
-            preview: Slot::new(false),
-            expanded: Slot::new(false),
-            shadow: Slot::new(true),
-            tip: Slot::new(true),
+            slots: windows(),
             scratch: Vec::new(),
             halo_mask: None,
             seen_preview: None,
             seen_expanded: None,
+            seen_rounds: None,
+            seen_tip: None,
             preview_inset: (0, 0),
             rects: (none, none),
             current: None,
@@ -297,10 +327,14 @@ impl Cards {
         self.geo = geo;
         self.seen_preview = None;
         self.seen_expanded = None;
+        self.seen_rounds = None;
         self.halo_mask = None;
-        for s in [&mut self.preview, &mut self.expanded, &mut self.shadow] {
+        for s in &mut self.slots {
             s.forget();
         }
+        // a hint is not drawn again: it goes
+        self.slots[TIP].free();
+        self.seen_tip = None;
     }
 
     pub fn set_edge(&mut self, edge: Edge) {
@@ -308,24 +342,28 @@ impl Cards {
     }
 
     pub fn preview_id(&self) -> Option<WinId> {
-        self.preview.id()
+        self.slots[PREVIEW].id()
     }
 
     pub fn expanded_id(&self) -> Option<WinId> {
-        self.expanded.id()
+        self.slots[EXPANDED].id()
+    }
+
+    pub fn rounds_id(&self) -> Option<WinId> {
+        self.slots[ROUNDS].id()
     }
 
     pub fn expanded_layer(&self) -> Option<&Layer> {
-        self.expanded.layer.as_ref()
+        self.slots[EXPANDED].layer.as_ref()
     }
 
     /// Anything of the panel is on the screen or moving.
     pub fn visible(&self) -> bool {
-        self.preview.on || self.expanded.on
+        self.slots[PREVIEW].on || self.slots[EXPANDED].on
     }
 
     pub fn animating(&self) -> bool {
-        [&self.preview, &self.expanded, &self.shadow].iter().any(|s| !s.settled)
+        self.slots.iter().any(|s| !s.settled)
     }
 
     /// The card that is on the screen or on its way there.
@@ -337,28 +375,51 @@ impl Cards {
         self.drag.is_some()
     }
 
-    /// Where a point of the Preview picture (client px) is on the card, in logical px.
-    pub fn preview_local(&self, p: (i32, i32)) -> (f32, f32) {
-        ((p.0 - self.preview_inset.0) as f32 / self.geo.scale, (p.1 - self.preview_inset.1) as f32 / self.geo.scale)
+    // ---- what is where ----
+
+    /// Screen px of a point given from the top left corner of the window `win`, as in its mouse messages.
+    pub fn screen_point(&self, win: WinId, client: (i32, i32), now: i64) -> Option<(i32, i32)> {
+        let at = self.slots.iter().find(|s| s.id() == Some(win))?.at(now);
+        Some((at.0 + client.0, at.1 + client.1))
     }
 
-    pub fn expanded_local(&self, p: (i32, i32)) -> (f32, f32) {
-        (p.0 as f32 / self.geo.scale, p.1 as f32 / self.geo.scale)
+    /// What of the card that is shown, or of its round buttons, is at a point of the screen (px).
+    /// The buttons come first: their window lies over the card.
+    pub fn under(&self, p: (i32, i32), now: i64) -> Option<(Card, Hit)> {
+        let card = self.current?;
+        let slot = &self.slots[card_slot(card)];
+        if !slot.on {
+            return None;
+        }
+        let o = slot.at(now);
+        let inset = if card == Card::Preview { self.preview_inset } else { (0, 0) };
+        let local = |v: i32| v as f32 / self.geo.scale;
+        let (x, y) = (local(p.0 - o.0 - inset.0), local(p.1 - o.1 - inset.1));
+        let hit = match card {
+            Card::Preview => ui::hit_preview(self.seen_preview.as_ref()?, x, y),
+            Card::Expanded => self.round_at(x, y).or_else(|| ui::hit_expanded(self.seen_expanded.as_ref()?, x, y)),
+        };
+        hit.map(|h| (card, h))
     }
 
-    /// Screen px of the Expanded picture's top left corner at rest.
-    pub fn expanded_origin(&self) -> (i32, i32) {
-        self.expanded.rest
+    /// The round button at a point given from the card's corner, if their window is on the screen.
+    fn round_at(&self, x: f32, y: f32) -> Option<Hit> {
+        let v = self.seen_rounds.as_ref().filter(|_| self.slots[ROUNDS].on)?;
+        v.arc.hit(x, y).filter(|b| v.alpha[b.index()] > 0.0).map(Hit::Round)
     }
 
     // ---- pictures ----
 
-    fn render(&mut self, size: (i32, i32), draw: impl FnOnce(&mut Renderer, &mut Pixmap)) -> Option<Vec<u8>> {
+    fn renderer(&mut self) -> Option<&mut Renderer> {
         if self.renderer.is_none() {
             self.renderer = load_renderer();
         }
+        self.renderer.as_mut()
+    }
+
+    fn render(&mut self, size: (i32, i32), draw: impl FnOnce(&mut Renderer, &mut Pixmap)) -> Option<Vec<u8>> {
         let mut pm = Pixmap::new(size.0.max(1) as u32, size.1.max(1) as u32)?;
-        draw(self.renderer.as_mut()?, &mut pm);
+        draw(self.renderer()?, &mut pm);
         Some(pm.take())
     }
 
@@ -371,13 +432,14 @@ impl Cards {
         let card = g.px(rect.x, rect.y);
         self.preview_inset = (card.0 - pos.0, card.1 - pos.1);
         let mut drawn = false;
-        let stale = !self.preview.has_pic || self.preview.size != size || self.seen_preview.as_ref() != Some(v);
+        let s = &self.slots[PREVIEW];
+        let stale = !s.has_pic || s.size != size || self.seen_preview.as_ref() != Some(v);
         if let Some(pic) = stale.then(|| self.render(size, |r, pm| r.draw_preview(v, g.scale, pm))).flatten() {
-            self.preview.set_picture(pic, size);
+            self.slots[PREVIEW].set_picture(pic, size);
             self.seen_preview = Some(v.clone());
             drawn = true;
         }
-        self.preview.set_rest(pos, keep, now);
+        self.slots[PREVIEW].set_rest(pos, keep, now);
         self.rects.0 = rect;
         drawn
     }
@@ -385,47 +447,81 @@ impl Cards {
     pub fn update_expanded(&mut self, v: &view::Expanded, rect: Rect, keep: bool, now: i64) {
         let g = self.geo;
         let size = (g.len(EXPANDED_W), g.len(EXPANDED_H));
-        let stale = !self.expanded.has_pic || self.expanded.size != size || self.seen_expanded.as_ref() != Some(v);
+        let s = &self.slots[EXPANDED];
+        let stale = !s.has_pic || s.size != size || self.seen_expanded.as_ref() != Some(v);
         if let Some(pic) = stale.then(|| self.render(size, |r, pm| r.draw_expanded(v, g.scale, pm))).flatten() {
-            self.expanded.set_picture(pic, size);
+            self.slots[EXPANDED].set_picture(pic, size);
             self.seen_expanded = Some(v.clone());
         }
         self.update_shadow(rect, keep, now);
-        self.expanded.set_rest(g.px(rect.x, rect.y), keep, now);
+        self.slots[EXPANDED].set_rest(g.px(rect.x, rect.y), keep, now);
         self.rects.1 = rect;
+    }
+
+    /// The round buttons as they are now, at the Expanded card drawn last; `None` = none are out.
+    /// Their windows, the shadows and the buttons, go where the card goes.
+    pub fn update_rounds(&mut self, v: Option<&view::Rounds>) {
+        let Some(v) = v else {
+            self.slots[ROUND_SHADOWS].free();
+            self.slots[ROUNDS].free();
+            self.seen_rounds = None;
+            return;
+        };
+        let scale = self.geo.scale;
+        if !self.slots[ROUNDS].has_pic || self.seen_rounds.as_ref() != Some(v) {
+            // the pointer changes only the buttons
+            let same_shadows = self.slots[ROUND_SHADOWS].has_pic
+                && self.seen_rounds.is_some_and(|was| (was.arc, was.alpha, was.out) == (v.arc, v.alpha, v.out));
+            let Some(r) = self.renderer() else { return };
+            let (pm, corner) = r.rounds(v, scale);
+            let shadows = (!same_shadows).then(|| r.round_shadows(v, scale));
+            let offset = ((corner.0 * scale).round() as i32, (corner.1 * scale).round() as i32);
+            for (i, pm) in [(ROUND_SHADOWS, shadows), (ROUNDS, Some(pm))] {
+                let Some(pm) = pm else { continue };
+                let size = (pm.width() as i32, pm.height() as i32);
+                self.slots[i].set_picture(pm.take(), size);
+                self.slots[i].offset = offset;
+            }
+            self.seen_rounds = Some(*v);
+        }
+        self.follow_card();
+    }
+
+    /// The buttons' windows have the card's place and pose; only their pictures and offset are their own.
+    fn follow_card(&mut self) {
+        let [_, _, card, shadows, rounds, _] = &mut self.slots;
+        let tween = card.tween.without_scale();
+        for s in [shadows, rounds] {
+            let rest = (card.rest.0 + s.offset.0, card.rest.1 + s.offset.1);
+            if s.has_pic && (s.rest, s.tween) != (rest, tween) {
+                (s.rest, s.tween, s.settled) = (rest, tween, false);
+            }
+        }
     }
 
     fn update_shadow(&mut self, rect: Rect, keep: bool, now: i64) {
         let g = self.geo;
-        if !self.shadow.has_pic {
+        if !self.slots[SHADOW].has_pic {
             let pm = ui::shadow(g.scale);
             let size = (pm.width() as i32, pm.height() as i32);
-            self.shadow.set_picture(pm.take(), size);
+            self.slots[SHADOW].set_picture(pm.take(), size);
         }
-        self.shadow.set_rest(g.px(rect.x - SHADOW_MARGIN, rect.y - SHADOW_MARGIN), keep, now);
+        self.slots[SHADOW].set_rest(g.px(rect.x - SHADOW_MARGIN, rect.y - SHADOW_MARGIN), keep, now);
     }
 
     /// The Preview picture as it is on the screen now (premultiplied RGBA), its size and the
     /// card's place in it, if it is there and still.
     pub fn preview_on_screen(&self) -> Option<OnScreen<'_>> {
-        let s = &self.preview;
+        let s = &self.slots[PREVIEW];
         let seen = s.on && s.settled && !s.pic.is_empty() && s.tween.target() == Pose::REST;
         seen.then_some(OnScreen { pic: &s.pic, size: s.size, inset: self.preview_inset })
-    }
-
-    pub fn expanded_view(&self) -> Option<&view::Expanded> {
-        self.seen_expanded.as_ref()
-    }
-
-    pub fn preview_view(&self) -> Option<&view::Preview> {
-        self.seen_preview.as_ref()
     }
 
     /// Alpha of the Preview picture with a halo behind every line: what is hidden from the reading.
     /// Every digit counts as an 8, so a running countdown does not need a new one each second.
     pub fn halo_mask(&mut self) -> Option<&[u8]> {
         let v = mask_view(self.seen_preview.as_ref()?);
-        let (g, size) = (self.geo, self.preview.size);
+        let (g, size) = (self.geo, self.slots[PREVIEW].size);
         if !self.halo_mask.as_ref().is_some_and(|(of, s, _)| *of == v && *s == size) {
             let pic = self.render(size, |r, pm| r.draw_preview(&v, g.scale, pm))?;
             let alpha = pic.as_chunks::<4>().0.iter().map(|p| p[3]).collect();
@@ -441,34 +537,45 @@ impl Cards {
         self.current = Some(card);
         let slide = slid(self.edge, self.geo.scale);
         let came = if from_edge { slide } else { SHRUNK };
+        let [shadow, preview, expanded, ..] = &mut self.slots;
         match card {
             Card::Preview => {
-                self.preview.bring_in(came, now);
-                self.expanded.send_out(SHRUNK, FADE_MS, now);
-                self.shadow.send_out(GONE, FADE_MS, now);
+                preview.bring_in(came, now);
+                expanded.send_out(SHRUNK, FADE_MS, now);
+                shadow.send_out(GONE, FADE_MS, now);
             }
             Card::Expanded => {
-                self.expanded.bring_in(came, now);
-                self.shadow.bring_in(if from_edge { slide } else { GONE }, now);
-                self.preview.send_out(GONE, PREVIEW_FADE_OUT_MS, now);
+                expanded.bring_in(came, now);
+                shadow.bring_in(if from_edge { slide } else { GONE }, now);
+                preview.send_out(GONE, PREVIEW_FADE_OUT_MS, now);
             }
         }
     }
 
+    /// The cards go behind their edge; the round buttons go with theirs.
     pub fn hide(&mut self, now: i64) {
         self.current = None;
         let slide = slid(self.edge, self.geo.scale);
-        self.preview.send_out(slide, PREVIEW_FADE_OUT_MS, now);
-        self.expanded.send_out(slide, FADE_MS, now);
-        self.shadow.send_out(slide, FADE_MS, now);
+        let [shadow, preview, expanded, ..] = &mut self.slots;
+        preview.send_out(slide, PREVIEW_FADE_OUT_MS, now);
+        expanded.send_out(slide, FADE_MS, now);
+        shadow.send_out(slide, FADE_MS, now);
     }
 
     /// Presents what moved or changed. True while a motion goes on.
     pub fn tick(&mut self, now: i64) -> bool {
-        for s in [&mut self.shadow, &mut self.preview, &mut self.expanded] {
+        self.follow_card();
+        let mut appeared = false;
+        for s in &mut self.slots {
             if !s.settled {
+                let was = s.on;
                 s.present(now, &mut self.scratch);
+                appeared |= s.on && !was;
             }
+        }
+        // a window that comes on the screen lands on top: the order is put right
+        if appeared {
+            self.raise();
         }
         self.animating()
     }
@@ -479,26 +586,32 @@ impl Cards {
             return;
         }
         self.scratch = Vec::new();
-        for s in [&mut self.preview, &mut self.expanded, &mut self.shadow, &mut self.tip] {
+        for s in &mut self.slots {
             if s.has_pic && !s.on {
                 s.free();
             }
         }
-        if !self.preview.has_pic {
+        if !self.slots[PREVIEW].has_pic {
             self.seen_preview = None;
             self.halo_mask = None;
         }
-        if !self.expanded.has_pic {
+        if !self.slots[EXPANDED].has_pic {
             self.seen_expanded = None;
         }
-        if !self.visible() && !self.shadow.on && !self.tip.on {
+        if !self.slots[ROUNDS].has_pic {
+            self.seen_rounds = None;
+        }
+        if !self.slots[TIP].has_pic {
+            self.seen_tip = None;
+        }
+        if self.slots.iter().all(|s| !s.on) {
             self.renderer = None;
         }
     }
 
     /// Everything gone: windows, pictures, fonts.
     pub fn destroy(&mut self) {
-        for s in [&mut self.preview, &mut self.expanded, &mut self.shadow, &mut self.tip] {
+        for s in &mut self.slots {
             s.destroy();
         }
         self.renderer = None;
@@ -506,13 +619,15 @@ impl Cards {
         self.halo_mask = None;
         self.seen_preview = None;
         self.seen_expanded = None;
+        self.seen_rounds = None;
+        self.seen_tip = None;
         self.current = None;
         self.drag = None;
     }
 
-    /// Asserts topmost again, the shadow under its card.
+    /// Asserts topmost again, from the bottom window up.
     pub fn raise(&self) {
-        for s in [&self.shadow, &self.preview, &self.expanded, &self.tip] {
+        for s in &self.slots {
             s.raise();
         }
     }
@@ -520,15 +635,13 @@ impl Cards {
     // ---- dragging the panel ----
 
     pub fn begin_drag(&mut self, card: Card, from: (i32, i32), now: i64) {
-        let slot = if card == Card::Preview { &self.preview } else { &self.expanded };
-        let base = slot.tween.at(now);
+        let base = self.slots[card_slot(card)].tween.at(now);
         self.drag = Some(Drag { card, from, base });
     }
 
-    /// Takes or gives back the mouse for the window of `card`.
-    pub fn capture(&self, card: Card, on: bool) {
-        let slot = if card == Card::Preview { &self.preview } else { &self.expanded };
-        if let Some(l) = slot.layer.as_ref() {
+    /// Takes or gives back the mouse for the window `win`.
+    pub fn capture(&self, win: WinId, on: bool) {
+        if let Some(l) = self.slots.iter().find(|s| s.id() == Some(win)).and_then(|s| s.layer.as_ref()) {
             l.capture(on);
         }
     }
@@ -536,16 +649,15 @@ impl Cards {
     pub fn drag_to(&mut self, to: (i32, i32), now: i64) {
         let Some(d) = self.drag.as_ref() else { return };
         let pose = Pose { dx: d.base.dx + (to.0 - d.from.0) as f32, dy: d.base.dy + (to.1 - d.from.1) as f32, ..d.base };
-        let card = d.card;
-        let follow = |slot: &mut Slot, p: Pose| {
-            slot.tween = Tween::new(p, p, now, 0, 0);
-            slot.settled = false;
-        };
-        if card == Card::Preview {
-            follow(&mut self.preview, pose);
-        } else {
-            follow(&mut self.expanded, pose);
-            follow(&mut self.shadow, Pose { scale: 1.0, ..pose });
+        let (card, expanded) = (card_slot(d.card), d.card == Card::Expanded);
+        // the round buttons follow their card by themselves, see `tick`
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let shadow = expanded && i == SHADOW;
+            if i == card || shadow {
+                let p = if shadow { Pose { scale: 1.0, ..pose } } else { pose };
+                slot.tween = Tween::new(p, p, now, 0, 0);
+                slot.settled = false;
+            }
         }
         self.tick(now);
     }
@@ -553,32 +665,39 @@ impl Cards {
     /// Ends the drag; the card's rectangle where it was let go, in logical px of the monitor.
     pub fn end_drag(&mut self) -> Option<Rect> {
         let d = self.drag.take()?;
-        let (slot, rect) = if d.card == Card::Preview { (&self.preview, self.rects.0) } else { (&self.expanded, self.rects.1) };
-        let (p, s) = (slot.tween.target(), self.geo.scale);
+        let rect = if d.card == Card::Preview { self.rects.0 } else { self.rects.1 };
+        let (p, s) = (self.slots[card_slot(d.card)].tween.target(), self.geo.scale);
         Some(Rect { x: rect.x + p.dx / s, y: rect.y + p.dy / s, ..rect })
     }
 
     // ---- the hint ----
 
-    /// Shows `text` with its bottom edge at `above` (screen px), inside `bounds` (left, top, right).
-    pub fn show_tip(&mut self, text: &str, above: (i32, i32), bounds: (i32, i32, i32), now: i64) {
-        if self.renderer.is_none() {
-            self.renderer = load_renderer();
+    /// Shows the hint `main` / `more` in a box that `place` puts, given its size (logical px).
+    /// It is drawn again only if its words or its place changed.
+    pub fn show_tip(&mut self, main: &str, more: Option<&'static str>, place: impl FnOnce((f32, f32)) -> (f32, f32), now: i64) {
+        let g = self.geo;
+        let Some(size) = self.renderer().map(|r| r.tip_size(main, more)) else { return };
+        let (x, y) = place(size);
+        let want = (main.to_string(), more, g.px(x - TIP_MARGIN, y - TIP_MARGIN));
+        if !self.slots[TIP].has_pic || self.seen_tip.as_ref() != Some(&want) {
+            let Some(r) = self.renderer() else { return };
+            let pm = r.tip(main, more, g.scale);
+            let size = (pm.width() as i32, pm.height() as i32);
+            self.slots[TIP].set_picture(pm.take(), size);
+            self.slots[TIP].rest = want.2;
+            self.seen_tip = Some(want);
         }
-        let scale = self.geo.scale;
-        let Some(r) = self.renderer.as_mut() else { return };
-        let pm = r.tooltip(text, scale);
-        let size = (pm.width() as i32, pm.height() as i32);
-        let x = (above.0 - size.0 / 2).clamp(bounds.0, (bounds.2 - size.0).max(bounds.0));
-        self.tip.set_picture(pm.take(), size);
-        self.tip.rest = (x, (above.1 - size.1).max(bounds.1));
-        self.tip.go(Pose::REST, Pose::REST, now, 0, 0);
-        self.tip.present(now, &mut self.scratch);
+        let s = &mut self.slots[TIP];
+        let from = if s.on { s.tween.at(now) } else { GONE };
+        s.go(from, Pose::REST, now, 0, TIP_FADE_MS);
     }
 
-    pub fn hide_tip(&mut self) {
-        if self.tip.on || self.tip.has_pic {
-            self.tip.free();
+    pub fn hide_tip(&mut self, now: i64) {
+        let s = &mut self.slots[TIP];
+        if s.on {
+            s.go(s.tween.at(now), GONE, now, 0, TIP_FADE_MS);
+        } else if s.has_pic {
+            s.free();
         }
     }
 }
@@ -586,6 +705,7 @@ impl Cards {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arc::Arc;
 
     fn geo() -> Geo {
         Geo { origin: (-3840, 100), size: (3840, 2160), scale: 2.25 }
@@ -666,9 +786,127 @@ mod tests {
         c.rects.0 = Rect { x: 100.0, y: 200.0, w: PREVIEW_W, h: PREVIEW_H1 };
         c.drag = Some(Drag { card: Card::Preview, from: (0, 0), base: Pose::REST });
         let p = Pose { dx: 45.0, dy: -22.5, ..Pose::REST };
-        c.preview.tween = Tween::new(p, p, 0, 0, 0);
+        c.slots[PREVIEW].tween = Tween::new(p, p, 0, 0, 0);
         let r = c.end_drag().unwrap();
         assert_eq!((r.x, r.y, r.w, r.h), (120.0, 190.0, PREVIEW_W, PREVIEW_H1));
         assert!(c.end_drag().is_none());
+    }
+
+    /// Gives every window a picture, without making a window.
+    fn filled() -> Cards {
+        let mut c = Cards::new(geo());
+        for s in &mut c.slots {
+            s.set_picture(vec![0; 4], (1, 1));
+        }
+        c
+    }
+
+    #[test]
+    fn the_windows_go_from_the_shadow_up_to_the_hint_and_three_let_the_mouse_through() {
+        assert_eq!([SHADOW, PREVIEW, EXPANDED, ROUND_SHADOWS, ROUNDS, TIP], [0, 1, 2, 3, 4, 5]);
+        assert_eq!(WINDOWS, TIP + 1);
+        let through: Vec<bool> = Cards::new(geo()).slots.iter().map(|s| s.click_through).collect();
+        assert_eq!(through, [true, false, false, true, false, true]);
+    }
+
+    #[test]
+    fn every_window_is_freed_and_destroyed() {
+        let gone = |c: &Cards| c.slots.iter().all(|s| !s.has_pic && s.pic.is_empty() && s.layer.is_none() && !s.on);
+        let mut c = filled();
+        assert!(c.animating());
+        c.destroy();
+        assert!(gone(&c) && !c.animating());
+        let mut c = filled();
+        for s in &mut c.slots {
+            s.settled = true;
+        }
+        c.release_idle();
+        assert!(gone(&c));
+    }
+
+    #[test]
+    fn another_monitor_forgets_every_picture() {
+        let mut c = filled();
+        c.set_geo(Geo { scale: 1.0, ..geo() });
+        assert!(c.slots.iter().all(|s| !s.has_pic));
+        c.tick(0);
+        assert!(!c.animating(), "a window without a picture asks for no frames");
+    }
+
+    #[test]
+    fn the_round_buttons_go_where_their_card_goes_and_never_shrink() {
+        let mut c = Cards::new(geo());
+        c.slots[ROUNDS].set_picture(vec![0; 4], (1, 1));
+        c.slots[ROUNDS].offset = (-90, -40);
+        c.slots[EXPANDED].rest = (500, 600);
+        c.slots[EXPANDED].tween = Tween::new(Pose::REST, SHRUNK, 0, SLIDE_MS, FADE_MS);
+        c.follow_card();
+        assert_eq!(c.slots[ROUNDS].rest, (410, 560));
+        let mid = c.slots[ROUNDS].tween.at(60);
+        assert_eq!(mid, Pose { scale: 1.0, ..c.slots[EXPANDED].tween.at(60) });
+        assert!(mid.alpha < 1.0);
+    }
+
+    /// Expanded at rest at (1000, 500) with the round buttons out around its corner.
+    fn open_card(alpha: [f32; 3]) -> Cards {
+        let mut c = Cards::new(Geo { origin: (0, 0), size: (3840, 2160), scale: 2.0 });
+        let sound = view::Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 0.0, open: false };
+        c.seen_expanded = Some(view::Expanded {
+            main: view::Main::Ring {
+                kind: view::RingKind::Running,
+                digits: "12:34".into(),
+                part: 0.5,
+                total: "25 m".into(),
+                rings_at: "14:44".into(),
+                next: None,
+                turned: None,
+            },
+            sound,
+            mirrored: false,
+            dots: [view::Dot::Busy, view::Dot::Idle],
+            shown: 0,
+            pinned: false,
+            hover: None,
+            pressed: false,
+            hover_mix: 0.0,
+        });
+        let arc = Arc::layout(Rect { x: 500.0, y: 250.0, w: EXPANDED_W, h: EXPANDED_H });
+        c.seen_rounds = Some(view::Rounds { arc, sound, alpha, out: [1.0; 3], hover: None });
+        c.current = Some(Card::Expanded);
+        for i in [EXPANDED, ROUNDS] {
+            c.slots[i].on = true;
+            c.slots[i].tween = Tween::new(Pose::REST, Pose::REST, 0, 0, 0);
+        }
+        c.slots[EXPANDED].rest = (1000, 500);
+        c
+    }
+
+    /// Screen px of a point given from the corner of the card of `open_card`.
+    fn on_screen(x: f32, y: f32) -> (i32, i32) {
+        (1000 + (x * 2.0) as i32, 500 + (y * 2.0) as i32)
+    }
+
+    #[test]
+    fn under_a_point_of_the_screen_are_the_round_buttons_first_and_then_the_card() {
+        let c = open_card([1.0; 3]);
+        let mute = c.seen_rounds.as_ref().unwrap().arc.at[0];
+        assert_eq!(c.under(on_screen(mute.0, mute.1), 0), Some((Card::Expanded, Hit::Round(view::Round::Mute))));
+        // the button's right edge lies beside the card, not on it
+        assert!(matches!(c.under(on_screen(mute.0 + 17.0, mute.1), 0), Some((_, Hit::Round(_)))));
+        assert_eq!(c.under(on_screen(108.0, 132.0), 0), Some((Card::Expanded, Hit::Ring(Some(view::Col::Seconds)))));
+        assert_eq!(c.under(on_screen(190.0, 24.0), 0), Some((Card::Expanded, Hit::Pin)));
+        assert_eq!(c.under(on_screen(mute.0 - 30.0, mute.1), 0), None);
+    }
+
+    #[test]
+    fn a_button_that_is_not_seen_or_a_window_that_is_off_is_not_hit() {
+        let c = open_card([0.0, 1.0, 1.0]);
+        let mute = c.seen_rounds.as_ref().unwrap().arc.at[0];
+        assert_eq!(c.under(on_screen(mute.0, mute.1), 0), None);
+        let mut c = open_card([1.0; 3]);
+        c.slots[ROUNDS].on = false;
+        assert_eq!(c.under(on_screen(mute.0, mute.1), 0), None);
+        c.current = None;
+        assert_eq!(c.under(on_screen(108.0, 132.0), 0), None);
     }
 }

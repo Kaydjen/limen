@@ -6,6 +6,7 @@ use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM};
+use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_SSHORTTIME};
 use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -187,6 +188,22 @@ pub fn read_font(file: &str) -> Option<Vec<u8>> {
     std::fs::read(dir.join("Fonts").join(file)).ok()
 }
 
+/// True when a time pattern of the system shows hours from 1 to 12: it has an `h` outside quotes.
+fn pattern_is_12h(pattern: &str) -> bool {
+    pattern.split('\'').step_by(2).any(|plain| plain.contains('h'))
+}
+
+/// How the system shows clock times now: with 12 hours, or with 24 (also when it does not say).
+pub fn clock_h12() -> bool {
+    // LOCALE_NAME_USER_DEFAULT is a null name
+    let mut buf = [0u16; 80];
+    // SAFETY: the buffer and its length belong together.
+    let n = unsafe { GetLocaleInfoEx(null(), LOCALE_SSHORTTIME, buf.as_mut_ptr(), buf.len() as i32) };
+    // the length counts the closing zero
+    let len = usize::try_from(n - 1).unwrap_or(0);
+    pattern_is_12h(&String::from_utf16_lossy(&buf[..len]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +227,16 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), b"two");
         assert!(!p.with_extension("tmp").exists());
         std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn a_small_h_outside_quotes_means_12_hours() {
+        assert!(pattern_is_12h("h:mm tt"));
+        assert!(pattern_is_12h("hh:mm tt"));
+        assert!(!pattern_is_12h("HH:mm"));
+        assert!(!pattern_is_12h("H:mm"));
+        assert!(!pattern_is_12h("HH 'h' mm"), "a quoted h is a letter");
+        assert!(!pattern_is_12h(""));
     }
 
     #[test]

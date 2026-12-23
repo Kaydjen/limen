@@ -114,13 +114,11 @@ pub enum Msg {
     Start { id: Id, secs: Option<i64> },
     Pause(Id),
     Resume(Id),
-    Add5(Id),
     Reset(Id),
     Arm { id: Id, secs: i64 },
-    /// The wheel on the ring: one minute more or less of the time left.
-    WheelLeft { id: Id, dir: i64 },
+    /// The wheel on the ring: `secs` more or less of the time left.
+    WheelLeft { id: Id, secs: i64 },
     Next(Id),
-    Plus5(Id),
     Dismiss(Id),
     Ack(Id),
     Vol { id: Id, dir: i64 },
@@ -214,23 +212,26 @@ fn end_repeat_if_done(s: &mut State) {
     }
 }
 
-fn wheel_left(c: &mut Countdown, dir: i64, now: i64) {
-    if !active(c) {
-        return;
-    }
-    let left = remaining_ms(c, now);
-    let new_left = if dir > 0 {
-        (left + 60_000).min(left.max(MAX_SECS * 1000))
-    } else if left - 60_000 >= 60_000 {
-        left - 60_000
-    } else {
-        left.min(60_000)
-    };
-    c.total_ms += new_left - left;
-    if c.kind == Kind::Running {
-        c.deadline = now + new_left;
-    } else {
-        c.left_ms = new_left;
+/// A step that would leave less than the minimum or pass the limit does nothing. After the end,
+/// more time lets the countdown go on; its base stays.
+fn wheel_left(s: &mut State, id: Id, secs: i64, now: i64) {
+    let c = &mut s.cd[id.index()];
+    if active(c) {
+        let left = remaining_ms(c, now) + secs * 1000;
+        if !(MIN_LEFT_SECS * 1000..=MAX_SECS * 1000).contains(&left) {
+            return;
+        }
+        c.total_ms += secs * 1000;
+        if c.kind == Kind::Running {
+            c.deadline = now + left;
+        } else {
+            c.left_ms = left;
+        }
+    } else if c.kind == Kind::Finished && secs > 0 {
+        let total = c.total_ms + secs * 1000;
+        run(c, secs, now);
+        c.total_ms = total;
+        end_repeat_if_done(s);
     }
 }
 
@@ -325,20 +326,6 @@ pub fn update(s0: &State, msg: Msg, now: i64) -> (State, Vec<Fx>) {
                 c.deadline = now + c.left_ms;
             }
         }
-        Msg::Add5(id) => {
-            let c = &mut s.cd[id.index()];
-            match c.kind {
-                Kind::Running => {
-                    c.deadline += ADD_SECS * 1000;
-                    c.total_ms += ADD_SECS * 1000;
-                }
-                Kind::Paused => {
-                    c.left_ms += ADD_SECS * 1000;
-                    c.total_ms += ADD_SECS * 1000;
-                }
-                _ => {}
-            }
-        }
         Msg::Reset(id) => {
             let c = &mut s.cd[id.index()];
             if active(c) {
@@ -353,20 +340,13 @@ pub fn update(s0: &State, msg: Msg, now: i64) -> (State, Vec<Fx>) {
                 c.armed = secs.clamp(0, MAX_SECS);
             }
         }
-        Msg::WheelLeft { id, dir } => wheel_left(&mut s.cd[id.index()], dir, now),
+        Msg::WheelLeft { id, secs } => wheel_left(&mut s, id, secs, now),
         Msg::Next(id) => {
             let c = &mut s.cd[id.index()];
             if c.kind == Kind::Finished && id == Id::Main {
                 let secs = next_min(c) * 60;
                 run(c, secs, now);
                 c.base = secs;
-                end_repeat_if_done(&mut s);
-            }
-        }
-        Msg::Plus5(id) => {
-            let c = &mut s.cd[id.index()];
-            if c.kind == Kind::Finished {
-                run(c, ADD_SECS, now);
                 end_repeat_if_done(&mut s);
             }
         }
@@ -428,19 +408,33 @@ mod tests {
         assert_eq!(waiting_ids(&s), vec![MAIN, SECOND]);
     }
 
+    fn turn(s: &State, secs: i64, now: i64) -> State {
+        update(s, Msg::WheelLeft { id: MAIN, secs }, now).0
+    }
+
     #[test]
-    fn plus5_after_the_end_keeps_the_base() {
+    fn time_after_the_end_lets_it_go_on_and_keeps_the_base() {
+        let end = 25 * 60_000;
         let s = start(&State::default(), MAIN, 25 * 60, 0);
-        let (s, _) = update(&s, Msg::Tick, 25 * 60_000);
-        let (s, _) = update(&s, Msg::Plus5(MAIN), 25 * 60_000 + 10);
+        let (s, _) = update(&s, Msg::Tick, end);
+        assert!(s.repeat.is_some());
+        let s = turn(&s, 60, end + 10);
         assert_eq!(s.get(MAIN).kind, Kind::Running);
-        assert_eq!(s.get(MAIN).base, 25 * 60);
-        assert_eq!(remaining(s.get(MAIN), 25 * 60_000 + 10), 300);
-        let (s, _) = update(&s, Msg::Tick, 30 * 60_000 + 10);
+        assert_eq!((s.get(MAIN).base, s.get(MAIN).total_ms), (25 * 60, 26 * 60_000));
+        assert_eq!(remaining(s.get(MAIN), end + 10), 60);
+        assert!(s.repeat.is_none(), "nothing waits any more");
+        let (s, _) = update(&s, Msg::Tick, end + 60_010);
         assert_eq!(next_min(s.get(MAIN)), 5);
-        let (s, _) = update(&s, Msg::Next(MAIN), 30 * 60_000 + 20);
-        assert_eq!(remaining(s.get(MAIN), 30 * 60_000 + 20), 300);
-        assert_eq!(s.get(MAIN).base, 300);
+        let (s, _) = update(&s, Msg::Next(MAIN), end + 60_020);
+        assert_eq!((s.get(MAIN).base, remaining(s.get(MAIN), end + 60_020)), (300, 300));
+    }
+
+    #[test]
+    fn less_time_after_the_end_does_nothing() {
+        let s = start(&State::default(), MAIN, 10, 0);
+        let (s, _) = update(&s, Msg::Tick, 10_000);
+        assert_eq!(turn(&s, -5, 11_000), s);
+        assert_eq!(turn(&State::default(), 60, 0), State::default(), "nothing on an idle one");
     }
 
     #[test]
@@ -471,7 +465,7 @@ mod tests {
         let s = start(&State::default(), MAIN, 100, 0);
         let (s, _) = update(&s, Msg::Pause(MAIN), 40_000);
         assert_eq!(remaining(s.get(MAIN), 90_000), 60);
-        let (s, _) = update(&s, Msg::Add5(MAIN), 90_000);
+        let s = turn(&s, 300, 90_000);
         let (s, _) = update(&s, Msg::Resume(MAIN), 100_000);
         assert_eq!(remaining(s.get(MAIN), 100_000), 360);
         assert_eq!(s.get(MAIN).total_ms, 400_000);
@@ -503,14 +497,23 @@ mod tests {
     }
 
     #[test]
-    fn wheel_left_never_goes_under_a_minute() {
-        let s = start(&State::default(), MAIN, 90, 0);
-        let (s, _) = update(&s, Msg::WheelLeft { id: MAIN, dir: -1 }, 0);
-        assert_eq!(remaining(s.get(MAIN), 0), 60);
-        let (s, _) = update(&s, Msg::WheelLeft { id: MAIN, dir: -1 }, 0);
-        assert_eq!(remaining(s.get(MAIN), 0), 60);
-        let (s, _) = update(&s, Msg::WheelLeft { id: MAIN, dir: 1 }, 0);
-        assert_eq!(remaining(s.get(MAIN), 0), 120);
+    fn the_wheel_never_leaves_less_than_the_minimum() {
+        let s = start(&State::default(), MAIN, 65, 0);
+        let s = turn(&s, -60, 0);
+        assert_eq!(remaining(s.get(MAIN), 0), MIN_LEFT_SECS);
+        assert_eq!(s.get(MAIN).total_ms, MIN_LEFT_SECS * 1000);
+        assert_eq!(turn(&s, -5, 0), s);
+        assert_eq!(turn(&s, -60, 1), s);
+        assert_eq!(remaining(turn(&s, 3600, 0).get(MAIN), 0), 3600 + MIN_LEFT_SECS);
+    }
+
+    #[test]
+    fn the_wheel_never_passes_the_limit() {
+        let s = start(&State::default(), MAIN, MAX_SECS - 60, 0);
+        assert_eq!(turn(&s, 3600, 0), s);
+        let s = turn(&s, 60, 0);
+        assert_eq!(remaining(s.get(MAIN), 0), MAX_SECS);
+        assert_eq!(turn(&s, 5, 0), s);
     }
 
     #[test]

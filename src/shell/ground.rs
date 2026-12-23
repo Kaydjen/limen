@@ -8,7 +8,7 @@ use crate::app::{InkTone, Line};
 use crate::backdrop::{self, Chooser};
 use crate::panel::Vis;
 use crate::platform::windows::{ReadResult, Rect as Px};
-use crate::view::{Ink, Tone};
+use crate::view::Ink;
 
 /// A reading older than this is read again before the panel comes out by itself.
 const STALE_MS: i64 = 1500;
@@ -36,21 +36,13 @@ pub struct Ground {
     next_read: Option<i64>,
 }
 
-fn tone(t: InkTone) -> Tone {
-    match t {
-        InkTone::Normal => Tone::Normal,
-        InkTone::Paused => Tone::Dim,
-        InkTone::Finished => Tone::Red,
-    }
-}
-
 impl Ground {
     pub fn new() -> Ground {
         Ground { chooser: RefCell::new(Chooser::new()), ask: None, last_done: None, next_read: None }
     }
 
     pub fn ink(&self, line: Line, t: InkTone) -> Ink {
-        self.chooser.borrow_mut().ink(line as usize, tone(t))
+        self.chooser.borrow_mut().ink(line as usize, t)
     }
 
     pub fn busy(&self) -> bool {
@@ -106,7 +98,7 @@ impl Ground {
 
     fn inks(&self) -> [Ink; 4] {
         let c = &mut *self.chooser.borrow_mut();
-        [c.ink(0, Tone::Normal), c.ink(1, Tone::Normal), c.ink(0, Tone::Red), c.ink(1, Tone::Dim)]
+        [c.ink(0, InkTone::Normal), c.ink(1, InkTone::Normal), c.ink(0, InkTone::Finished), c.ink(1, InkTone::Paused)]
     }
 }
 

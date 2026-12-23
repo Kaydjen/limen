@@ -27,7 +27,8 @@ use cards::Cards;
 use effects::Held;
 use ground::Ground;
 use mouse::Mouse;
-use pointer::{Tip, Watch};
+use pointer::Watch;
+use crate::view::Hit;
 
 const POLL_TIMER: usize = 1;
 
@@ -52,7 +53,10 @@ pub struct Shell {
     held: Option<Held>,
     pending_drag: Option<(i32, i32)>,
     watch: Watch,
-    tip: Tip,
+    /// The button whose hint is on the screen.
+    tip: Option<Hit>,
+    /// Clock times are shown with 12 hours.
+    h12: bool,
     next_front: i64,
     cursor_hidden_since: Option<i64>,
     dirty: bool,
@@ -104,7 +108,10 @@ impl Shell {
         match e {
             E::Timer(POLL_TIMER) => self.poll_pointer(now),
             E::ScreenRead => self.on_ground_read(now),
-            E::MouseMove { .. } | E::MouseLeave { .. } | E::LeftDown { .. } | E::LeftUp { .. } | E::Wheel { .. } | E::CaptureLost { .. } => {
+            E::MouseMove { .. } | E::MouseLeave { .. } | E::LeftDown { .. } | E::LeftUp { .. } | E::RightDown { .. }
+            | E::RightUp { .. }
+            | E::Wheel { .. }
+            | E::CaptureLost { .. } => {
                 self.on_mouse(e, now);
             }
             E::KeyDown { vk, .. } => {
@@ -119,6 +126,7 @@ impl Shell {
             }
             E::FocusLost { win } => self.on_focus_lost(win, now),
             E::DisplayChanged | E::DpiChanged { .. } => self.refresh_monitor(now),
+            E::SettingChanged => self.read_time_format(now),
             E::TimeChanged | E::Resume => self.feed(Event::Clock { wall_ms: system::wall_ms() }, now),
             E::SessionLock | E::DisplayOff => self.set_suspended(e, true, now),
             E::SessionUnlock | E::DisplayOn => self.set_suspended(e, false, now),
@@ -158,7 +166,7 @@ impl Shell {
         }
         self.ground_due(now);
         self.release_held_due(now);
-        self.tip_due(now);
+        self.sync_tip(now);
         self.step_frame(now);
         self.write_due(now);
         self.sync_poll();
@@ -220,7 +228,6 @@ impl Shell {
             Some(self.next_front),
             self.ground.next_read(),
             self.held.as_ref().map(|h| h.until),
-            self.tip_at(),
             save,
         ]
         .into_iter()
