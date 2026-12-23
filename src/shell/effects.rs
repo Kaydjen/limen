@@ -51,6 +51,8 @@ impl Shell {
                 } else {
                     keyboard::release();
                 }
+                // the window that has the keyboard now may have come over the panel
+                self.raise_pending = true;
             }
             Effect::Save => self.dirty = true,
             Effect::KeepAwake(on) => system::keep_awake(on),
@@ -70,7 +72,8 @@ impl Shell {
         if let Some((card, from_edge)) = batch.show {
             self.show(card, from_edge, now, true);
         } else if batch.redraw && self.held.is_none() {
-            self.redraw(now, false);
+            // drawn once a frame, however many events ask for it
+            self.redraw_due = true;
         }
         if batch.take_keys && self.held.is_none() {
             self.take_keyboard(now);
@@ -84,6 +87,7 @@ impl Shell {
             return;
         }
         let keep = !from_edge && self.cards.current() == Some(card);
+        self.redraw_due = false;
         self.redraw(now, keep);
         // drawing the card took a part of the first frames: the motion starts only now
         let now = now_ms();
@@ -112,7 +116,8 @@ impl Shell {
             Vis::Hidden => {}
         }
         if self.cards.visible() && now - self.last_raise >= 1000 {
-            self.raise_pending = true;
+            self.last_raise = now;
+            self.raise_pending |= self.cards.is_covered();
         }
     }
 

@@ -69,6 +69,8 @@ fn slid(edge: Edge, scale: f32) -> Pose {
 struct Slot {
     layer: Option<Layer>,
     click_through: bool,
+    /// The picture is needed after it was handed over: for scaling and for reading the background.
+    keeps_pic: bool,
     /// Premultiplied RGBA at the final size; empty once a window that never scales has it.
     pic: Vec<u8>,
     /// There is a picture, here or in the window's buffer.
@@ -93,6 +95,7 @@ impl Slot {
         Slot {
             layer: None,
             click_through,
+            keeps_pic: true,
             pic: Vec::new(),
             has_pic: false,
             size: (0, 0),
@@ -176,7 +179,7 @@ impl Slot {
                 return;
             }
             (self.fresh, self.put_scale) = (false, scale.to_bits());
-            if self.click_through {
+            if !self.keeps_pic {
                 self.pic = Vec::new();
             }
         }
@@ -186,6 +189,9 @@ impl Slot {
             self.on = true;
         }
         self.settled = self.tween.done(now);
+        if self.settled && !self.keeps_pic {
+            layer.drop_handed_over();
+        }
         if self.settled && self.tween.target().alpha <= 0.0 {
             self.hide();
         }
@@ -250,7 +256,7 @@ const WINDOWS: usize = 6;
 
 /// The mouse goes through the shadows and the hint.
 fn windows() -> [Slot; WINDOWS] {
-    std::array::from_fn(|i| Slot::new(matches!(i, SHADOW | ROUND_SHADOWS | TIP)))
+    std::array::from_fn(|i| Slot { keeps_pic: matches!(i, PREVIEW | EXPANDED), ..Slot::new(matches!(i, SHADOW | ROUND_SHADOWS | TIP)) })
 }
 
 fn card_slot(card: Card) -> usize {
@@ -271,6 +277,7 @@ pub struct Cards {
     edge: Edge,
     renderer: Option<Renderer>,
     slots: [Slot; WINDOWS],
+    out_of_order: bool,
     scratch: Vec<u8>,
     /// Alpha of the halo picture and what it was drawn for.
     halo_mask: Option<(view::Preview, (i32, i32), Vec<u8>)>,
@@ -305,6 +312,7 @@ impl Cards {
             edge: Edge::Bottom,
             renderer: None,
             slots: windows(),
+            out_of_order: false,
             scratch: Vec::new(),
             halo_mask: None,
             seen_preview: None,
@@ -565,17 +573,13 @@ impl Cards {
     /// Presents what moved or changed. True while a motion goes on.
     pub fn tick(&mut self, now: i64) -> bool {
         self.follow_card();
-        let mut appeared = false;
-        for s in &mut self.slots {
-            if !s.settled {
-                let was = s.on;
-                s.present(now, &mut self.scratch);
-                appeared |= s.on && !was;
+        for i in 0..WINDOWS {
+            if !self.slots[i].settled {
+                let was = self.slots[i].on;
+                self.slots[i].present(now, &mut self.scratch);
+                // a window that comes on the screen lands on top, also of those that belong over it
+                self.out_of_order |= self.slots[i].on && !was && self.slots[i + 1..].iter().any(|s| s.on);
             }
-        }
-        // a window that comes on the screen lands on top: the order is put right
-        if appeared {
-            self.raise();
         }
         self.animating()
     }
@@ -625,7 +629,19 @@ impl Cards {
         self.drag = None;
     }
 
-    /// Asserts topmost again, from the bottom window up.
+    /// Another program's window lies over the card.
+    pub fn is_covered(&self) -> bool {
+        let ours: Vec<WinId> = self.slots.iter().filter_map(Slot::id).collect();
+        let card = self.current.and_then(|c| self.slots[card_slot(c)].layer.as_ref());
+        card.is_some_and(|l| l.is_covered(&ours))
+    }
+
+    /// The windows have to be raised to stand in their order again. Asked once.
+    pub fn take_out_of_order(&mut self) -> bool {
+        std::mem::take(&mut self.out_of_order)
+    }
+
+    /// Asserts topmost again, from the bottom window up. It costs half a frame.
     pub fn raise(&self) {
         for s in &self.slots {
             s.raise();

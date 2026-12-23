@@ -64,6 +64,8 @@ pub struct Shell {
     last_frame: Option<i64>,
     last_raise: i64,
     raise_pending: bool,
+    /// What is shown changed since it was drawn.
+    redraw_due: bool,
 }
 
 pub fn now_ms() -> i64 {
@@ -142,6 +144,8 @@ impl Shell {
     fn on_focus_lost(&mut self, win: WinId, now: i64) {
         if self.cards.expanded_id() == Some(win) {
             keyboard::release();
+            // the window that took the keyboard may have come over the panel
+            self.raise_pending = true;
             self.feed(Event::FocusLost, now);
         }
     }
@@ -151,6 +155,7 @@ impl Shell {
             input::Event::SessionLock | input::Event::SessionUnlock => self.locked = on,
             _ => self.display_off = on,
         }
+        self.watch.still = None;
         if on {
             self.feed(Event::Pointer { pos: None, buttons: false }, now);
         }
@@ -184,8 +189,13 @@ impl Shell {
         } else {
             self.last_frame = None;
         }
+        if std::mem::take(&mut self.redraw_due) && !self.game() && self.held.is_none() {
+            self.redraw(now, false);
+        }
         self.cards.tick(now);
-        if self.raise_pending && self.cards.visible() {
+        self.raise_pending |= self.cards.take_out_of_order();
+        // not in a motion: it would lose a frame, and what comes on the screen lands on top anyway
+        if self.raise_pending && self.cards.visible() && !self.cards.animating() {
             self.cards.raise();
             (self.raise_pending, self.last_raise) = (false, now);
         }
@@ -201,6 +211,7 @@ impl Shell {
             vis: self.app.vis(),
             needs_pointer: self.app.needs_pointer(),
             in_edge: self.watch.in_edge,
+            resting: self.watch.resting,
         };
         let want = poll::poll_rate(input);
         if want == self.poll_ms {

@@ -52,6 +52,7 @@ impl Shell {
         self.watch.in_edge = false;
         self.watch.in_strip = false;
         self.watch.right = false;
+        self.watch.still = None;
         self.hub.set_hotkey(false);
         keyboard::release();
         self.cards.destroy();

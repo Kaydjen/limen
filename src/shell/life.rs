@@ -84,6 +84,7 @@ impl Shell {
             last_frame: None,
             last_raise: now,
             raise_pending: false,
+            redraw_due: false,
         })
     }
 

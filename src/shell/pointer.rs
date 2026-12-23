@@ -18,6 +18,10 @@ pub(super) struct Watch {
     pub in_strip: bool,
     pub left: bool,
     pub right: bool,
+    /// Where the pointer was at the last poll that told the app, and how the panel was shown then.
+    pub still: Option<((i32, i32), Vis)>,
+    /// It stands still on the open panel.
+    pub resting: bool,
 }
 
 fn inside(r: &Rect, p: (f32, f32)) -> bool {
@@ -48,6 +52,13 @@ impl Shell {
             return;
         }
         let vis = self.app.vis();
+        let held = self.mouse.is_down() || self.mouse.right_is_down() || self.watch.left || self.watch.right;
+        self.watch.resting = vis == Vis::Expanded && self.watch.still == Some((at, vis)) && !held && !self.outside(logical, now);
+        if self.watch.resting {
+            // nothing new: a press here comes as a message of our window, and looking whether a
+            // game is in front before the buttons may be read is dear
+            return;
+        }
         let wanted = wants_buttons(vis, in_edge);
         let buttons = if wanted { pointer::buttons() } else { None };
         let left = if wanted { buttons.is_some_and(|b| b.left) } else { self.mouse.is_down() };
@@ -59,6 +70,7 @@ impl Shell {
             self.feed(Event::OutsidePress, now);
         }
         (self.watch.left, self.watch.right) = (left, right);
+        self.watch.still = Some((at, self.app.vis()));
     }
 
     /// Neither on the card nor where the round buttons that are out keep it open.

@@ -1,9 +1,9 @@
 //! A layered, topmost, no-activate tool window with one picture buffer it owns.
 
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{HWND, POINT, SIZE};
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
@@ -16,6 +16,9 @@ const FRAME_FALLBACK: Duration = Duration::from_millis(16);
 /// `DwmFlush` that returns sooner than this did not wait for the compositor.
 const FLUSH_TOO_FAST: Duration = Duration::from_millis(2);
 
+/// The most windows over ours that are looked at.
+const MOST_ABOVE: usize = 300;
+
 pub struct Layer {
     hwnd: HWND,
     dc: HDC,
@@ -27,6 +30,8 @@ pub struct Layer {
     h: i32,
     pos: (i32, i32),
     alpha: u8,
+    /// The system has the picture: only the place and the alpha are left to tell it.
+    handed_over: bool,
 }
 
 impl Layer {
@@ -42,7 +47,7 @@ impl Layer {
         }
         // SAFETY: a memory DC that is deleted in `drop`.
         let dc = unsafe { CreateCompatibleDC(null_mut()) };
-        Some(Layer { hwnd, dc, dib: null_mut(), stock: null_mut(), bits: null_mut(), w: 0, h: 0, pos: (0, 0), alpha: 255 })
+        Some(Layer { hwnd, dc, dib: null_mut(), stock: null_mut(), bits: null_mut(), w: 0, h: 0, pos: (0, 0), alpha: 255, handed_over: false })
     }
 
     pub fn id(&self) -> WinId {
@@ -71,6 +76,7 @@ impl Layer {
         // SAFETY: `bits` points to the DIB section of exactly w * h * 4 bytes.
         let dst = unsafe { std::slice::from_raw_parts_mut(self.bits, rgba.len()) };
         rgba_to_bgra(rgba, dst);
+        self.handed_over = false;
         true
     }
 
@@ -104,7 +110,7 @@ impl Layer {
 
     /// Moves and fades without touching the pixels. Positions are in device px.
     pub fn place(&mut self, x: i32, y: i32, alpha: u8) -> bool {
-        if self.dib.is_null() {
+        if self.dib.is_null() && !self.handed_over {
             return false;
         }
         self.pos = (x, y);
@@ -113,8 +119,13 @@ impl Layer {
         let size = SIZE { cx: self.w, cy: self.h };
         let src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: alpha, AlphaFormat: AC_SRC_ALPHA as u8 };
+        if self.handed_over {
+            // SAFETY: the structures outlive the call; without a source the system keeps the picture it has.
+            return unsafe { UpdateLayeredWindow(self.hwnd, null_mut(), &dst, null(), null_mut(), null(), 0, &blend, ULW_ALPHA) != 0 };
+        }
         // SAFETY: all structures are initialised and outlive the call; the DC holds our buffer.
-        unsafe { UpdateLayeredWindow(self.hwnd, null_mut(), &dst, &size, self.dc, &src, 0, &blend, ULW_ALPHA) != 0 }
+        self.handed_over = unsafe { UpdateLayeredWindow(self.hwnd, null_mut(), &dst, &size, self.dc, &src, 0, &blend, ULW_ALPHA) != 0 };
+        self.handed_over
     }
 
     /// Shows without activating; topmost is asserted again on every show.
@@ -134,13 +145,49 @@ impl Layer {
         unsafe { SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
     }
 
+    /// A window that is not one of `ours` lies over this one.
+    pub fn is_covered(&self, ours: &[WinId]) -> bool {
+        let rect_of = |hwnd: HWND| {
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            // SAFETY: `r` is a valid out parameter.
+            (unsafe { GetWindowRect(hwnd, &mut r) } != 0).then_some(r)
+        };
+        let Some(mine) = rect_of(self.hwnd) else { return false };
+        let mut above = self.hwnd;
+        // the order may change while it is walked: the number of steps is limited
+        for _ in 0..MOST_ABOVE {
+            // SAFETY: plain queries; a window that is gone meanwhile gives null.
+            above = unsafe { GetWindow(above, GW_HWNDPREV) };
+            if above.is_null() {
+                return false;
+            }
+            let other = !ours.contains(&(above as WinId)) && unsafe { IsWindowVisible(above) } != 0;
+            if other && rect_of(above).is_some_and(|r| r.left < mine.right && mine.left < r.right && r.top < mine.bottom && mine.top < r.bottom) {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn is_visible(&self) -> bool {
         // SAFETY: a plain query.
         unsafe { IsWindowVisible(self.hwnd) != 0 }
     }
 
-    /// Drops the picture buffer; the window stays.
+    /// Forgets the picture; the window stays.
     pub fn free(&mut self) {
+        self.handed_over = false;
+        self.drop_buffer();
+    }
+
+    /// Drops our copy of a picture that is handed over: it can still be moved and faded.
+    pub fn drop_handed_over(&mut self) {
+        if self.handed_over {
+            self.drop_buffer();
+        }
+    }
+
+    fn drop_buffer(&mut self) {
         if self.dib.is_null() {
             return;
         }

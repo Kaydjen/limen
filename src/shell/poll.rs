@@ -2,7 +2,8 @@
 
 use crate::panel::Vis;
 
-/// Period of the pointer poll while the panel is hidden and the pointer is elsewhere.
+/// Period of the pointer poll while the panel is hidden and the pointer is elsewhere, or the
+/// pointer stands still on the open panel.
 pub const IDLE_MS: u32 = 100;
 /// Period while the pointer is on the panel's edge or the panel needs to follow it.
 pub const ACTIVE_MS: u32 = 15;
@@ -19,6 +20,8 @@ pub struct PollInput {
     /// `App::needs_pointer`.
     pub needs_pointer: bool,
     pub in_edge: bool,
+    /// The pointer stands still on the panel: its next move comes as a message of the window.
+    pub resting: bool,
 }
 
 /// The poll period in ms, or `None` for no poll at all.
@@ -29,7 +32,7 @@ pub fn poll_rate(i: PollInput) -> Option<u32> {
     match i.vis {
         Vis::Hidden if i.in_edge => Some(ACTIVE_MS),
         Vis::Hidden => Some(IDLE_MS),
-        _ => i.needs_pointer.then_some(ACTIVE_MS),
+        _ => i.needs_pointer.then_some(if i.resting { IDLE_MS } else { ACTIVE_MS }),
     }
 }
 
@@ -47,13 +50,19 @@ mod tests {
     use super::*;
 
     fn input(vis: Vis, needs: bool, edge: bool) -> PollInput {
-        PollInput { suspended: false, vis, needs_pointer: needs, in_edge: edge }
+        PollInput { suspended: false, vis, needs_pointer: needs, in_edge: edge, resting: false }
     }
 
     #[test]
     fn hidden_polls_slowly_and_quickly_in_the_strip() {
         assert_eq!(poll_rate(input(Vis::Hidden, false, false)), Some(100));
         assert_eq!(poll_rate(input(Vis::Hidden, false, true)), Some(15));
+    }
+
+    #[test]
+    fn a_pointer_that_stands_still_on_the_panel_is_polled_slowly() {
+        assert_eq!(poll_rate(PollInput { resting: true, ..input(Vis::Expanded, true, false) }), Some(100));
+        assert_eq!(poll_rate(PollInput { resting: true, ..input(Vis::Preview, false, false) }), None);
     }
 
     #[test]
