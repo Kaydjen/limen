@@ -78,6 +78,23 @@ const FLAG_HUB: isize = 4;
 thread_local! {
     static QUEUE: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
     static HIGH_SURROGATE: Cell<u16> = const { Cell::new(0) };
+    /// Our windows show the up-down arrow in place of the ordinary one.
+    static TURNING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn cursor(turning: bool) -> HCURSOR {
+    // SAFETY: a stock cursor of the system, shared and never freed.
+    unsafe { LoadCursorW(null_mut(), if turning { IDC_SIZENS } else { IDC_ARROW }) }
+}
+
+/// The pointer over our windows from now on. With `now` it is over one of them or held by one,
+/// and changes without waiting for the next mouse message.
+pub fn set_turning_cursor(on: bool, now: bool) {
+    TURNING.set(on);
+    if now {
+        // SAFETY: a stock cursor; the pointer is ours at this moment.
+        unsafe { SetCursor(cursor(on)) };
+    }
 }
 
 pub(super) fn push(e: Event) {
@@ -231,6 +248,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     if msg == WM_MOUSEACTIVATE && !has_flag(hwnd, FLAG_TYPING) {
         return MA_NOACTIVATE as LRESULT;
     }
+    if msg == WM_SETCURSOR && lp as u32 & 0xFFFF == HTCLIENT && TURNING.get() {
+        // SAFETY: a stock cursor, asked for by the system for our own window.
+        unsafe { SetCursor(cursor(true)) };
+        return 1;
+    }
     if msg == WM_CLOSE {
         // the windows stay until the loop ends; only the loop decides to quit
         push(Event::Quit);
@@ -252,7 +274,7 @@ fn register_class() {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(window_proc),
                 hInstance: GetModuleHandleW(null()),
-                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hCursor: cursor(false),
                 lpszClassName: name.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -346,6 +368,24 @@ mod tests {
     #[test]
     fn points_are_signed_halves() {
         assert_eq!(point(((-5i16 as u16 as isize) << 16) | 7), (7, -5));
+    }
+
+    #[test]
+    fn a_window_answers_with_the_cursor_that_was_set() {
+        let hwnd = create_window(WS_EX_TOOLWINDOW, 0, 0);
+        // SAFETY: a hidden window of this test, asked the way the system asks.
+        let ask = || unsafe {
+            SendMessageW(hwnd, WM_SETCURSOR, hwnd as WPARAM, HTCLIENT as LPARAM);
+            GetCursor()
+        };
+        assert_eq!(ask(), cursor(false));
+        set_turning_cursor(true, false);
+        assert_eq!(ask(), cursor(true));
+        set_turning_cursor(false, false);
+        assert_eq!(ask(), cursor(false));
+        assert_ne!(cursor(true), cursor(false));
+        // SAFETY: made above.
+        unsafe { DestroyWindow(hwnd) };
     }
 
     #[test]

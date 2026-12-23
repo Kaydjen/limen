@@ -81,6 +81,11 @@ impl Hit {
     pub fn is_ring(self) -> bool {
         matches!(self, Hit::Ring(_))
     }
+
+    /// The wheel turns a value here: a reel, the digits of a started timer, or the level.
+    pub fn turned_by_wheel(self) -> bool {
+        matches!(self, Hit::Reel(..) | Hit::Ring(Some(_)) | Hit::Level)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

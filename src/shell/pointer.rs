@@ -8,7 +8,7 @@ use crate::app::{Card, Event};
 use crate::geometry::{self, Rect};
 use crate::panel::Vis;
 use crate::platform::windows::input::Event as Input;
-use crate::platform::windows::{WinId, pointer, screen, system};
+use crate::platform::windows::{WinId, input, pointer, screen, system};
 use crate::ui;
 use crate::view::Hit;
 
@@ -237,6 +237,20 @@ impl Shell {
         self.monitor = m.name;
         let s = geo.screen();
         self.feed(Event::Screen { w: s.w, h: s.h }, now);
+    }
+
+    // ---- its shape ----
+
+    /// The up-down arrow over what the wheel turns. It is looked up afresh, because the panel can
+    /// change under a pointer that stands still.
+    pub(super) fn sync_cursor(&mut self, now: i64) {
+        let over = self.app.hovers() && !self.suspended();
+        let hit = if over && !self.mouse.is_down() { self.hit_at(Card::Expanded, pointer::position(), now) } else { None };
+        let want = self.mouse.turns(hit);
+        if want != self.turning {
+            self.turning = want;
+            input::set_turning_cursor(want, over || self.mouse.is_down());
+        }
     }
 
     // ---- the hint ----

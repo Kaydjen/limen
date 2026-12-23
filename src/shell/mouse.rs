@@ -51,6 +51,15 @@ impl Mouse {
         self.down.map(|d| d.card)
     }
 
+    /// The pointer is shown as an up-down arrow: over what the wheel turns, and as long as a reel
+    /// is held. A panel that is being dragged has the ordinary one.
+    pub fn turns(&self, over: Option<Hit>) -> bool {
+        match self.down {
+            Some(d) => !d.panel_drag && d.hit.turned_by_wheel(),
+            None => over.is_some_and(Hit::turned_by_wheel),
+        }
+    }
+
     /// Screen px where the button went down.
     pub fn origin(&self) -> Option<(i32, i32)> {
         self.down.map(|d| d.from)
@@ -147,6 +156,30 @@ mod tests {
         assert_eq!(m.press(Card::Expanded, Some(Hit::Start), (10, 10)), vec![Act::Press(Hit::Start)]);
         assert_eq!(m.release(Some(Hit::Start), (10, 10), 1.0), vec![Act::Click(Hit::Start)]);
         assert!(!m.is_down());
+    }
+
+    #[test]
+    fn the_pointer_shows_what_the_wheel_turns() {
+        let mut m = Mouse::default();
+        let digits = Hit::Ring(Some(Col::Minutes));
+        assert!(m.turns(Some(REEL)) && m.turns(Some(digits)) && m.turns(Some(Hit::Level)));
+        for other in [Hit::Ring(None), Hit::Body, Hit::Start, Hit::Preset(0), Hit::Pop] {
+            assert!(!m.turns(Some(other)), "{other:?}");
+        }
+        assert!(!m.turns(None));
+        // a held reel keeps it wherever the pointer goes, a button held over a reel does not get it
+        m.press(Card::Expanded, Some(REEL), (0, 0));
+        m.moved((300, 300), 1.0);
+        assert!(m.turns(None));
+        m.release(None, (300, 300), 1.0);
+        m.press(Card::Expanded, Some(Hit::Start), (0, 0));
+        assert!(!m.turns(Some(REEL)));
+        m.release(None, (0, 0), 1.0);
+        // the panel dragged by its digits
+        m.press(Card::Expanded, Some(digits), (0, 0));
+        assert!(m.turns(Some(digits)));
+        m.moved((50, 0), 1.0);
+        assert!(!m.turns(Some(digits)));
     }
 
     #[test]

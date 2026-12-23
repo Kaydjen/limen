@@ -55,6 +55,8 @@ pub struct Shell {
     watch: Watch,
     /// The button whose hint is on the screen.
     tip: Option<Hit>,
+    /// The pointer is the up-down arrow.
+    turning: bool,
     /// Clock times are shown with 12 hours.
     h12: bool,
     next_front: i64,
@@ -173,6 +175,7 @@ impl Shell {
         self.release_held_due(now);
         self.sync_tip(now);
         self.step_frame(now);
+        self.sync_cursor(now);
         self.write_due(now);
         self.sync_poll();
     }

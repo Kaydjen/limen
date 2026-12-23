@@ -851,6 +851,11 @@ impl App {
         }
     }
 
+    /// The pointer is on something of the open panel.
+    pub fn hovers(&self) -> bool {
+        self.sm.vis == Vis::Expanded && self.hover.is_some()
+    }
+
     fn on_hover(&mut self, h: Option<Hit>, now: i64) {
         if self.sm.vis != Vis::Expanded {
             return;

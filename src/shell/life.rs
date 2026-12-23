@@ -76,6 +76,7 @@ impl Shell {
             pending_drag: None,
             watch: Watch::default(),
             tip: None,
+            turning: false,
             h12: false,
             next_front: now,
             cursor_hidden_since: None,
