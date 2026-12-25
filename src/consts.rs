@@ -109,7 +109,7 @@ pub const MIXED_KEEP: f32 = 0.04;
 
 pub const SET_W: f32 = 216.0;
 pub const SET_H: f32 = 284.0;
-/// Between the card and the panel or the small view.
+/// Between the card and the panel.
 pub const SET_GAP: f32 = 8.0;
 /// Between the card and the panel when the round buttons need the place.
 pub const SET_GAP_WIDE: f32 = 54.0;
@@ -122,7 +122,7 @@ pub const WALK_MS: i64 = 1100;
 /// How long the drawn pointer is on its way to the next thing, and when that thing lights up.
 pub const WALK_GLIDE_MS: i64 = 380;
 pub const WALK_LIGHT_MS: i64 = 260;
-/// The countdown that the panel and the small view show while none runs, s.
+/// The countdown that the panel shows while none runs, s.
 pub const SAMPLE_LEFT: i64 = 754;
 pub const SAMPLE_TOTAL: i64 = 1500;
 
@@ -135,3 +135,11 @@ pub const MENU_PAD: f32 = 8.0;
 pub const MENU_MARGIN: f32 = 4.0;
 /// A right button this soon after the menu lost the focus is the press that took it.
 pub const MENU_REOPEN_MS: i64 = 200;
+
+// The digits of the small view: only what is behind them decides, never the chosen colours.
+pub const INK_ON_DARK: Rgb = [0xff, 0xff, 0xff];
+pub const DIM_ON_DARK: Rgb = [0xa6, 0xa6, 0xa6];
+pub const INK_ON_LIGHT: Rgb = [0, 0, 0];
+pub const DIM_ON_LIGHT: Rgb = [0x66, 0x66, 0x66];
+/// A finished countdown.
+pub const INK_FINISHED: Rgb = [0xe5, 0x38, 0x3b];

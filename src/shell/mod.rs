@@ -276,7 +276,6 @@ impl Shell {
             self.app.next_wake(now),
             Some(self.next_front),
             self.ground.next_read(),
-            self.popups.next_read(),
             self.held.as_ref().map(|h| h.until),
             save,
         ]

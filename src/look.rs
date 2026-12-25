@@ -203,13 +203,6 @@ pub struct Labels {
     pub sign_on: Rgb,
 }
 
-/// The digits of the small view over what lies behind it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Tone {
-    pub ink: Rgb,
-    pub dim: Rgb,
-}
-
 /// Every colour that drawing needs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Palette {
@@ -231,15 +224,12 @@ pub struct Palette {
     pub hover: Rgb,
     /// The arc of a running countdown.
     pub arc: Rgb,
-    /// A finished countdown on the card, its track, and the same in the small view.
+    /// A finished countdown on the card and its track.
     pub done: Rgb,
     pub done_low: Rgb,
-    pub done_small: Rgb,
     pub presets: Presets,
     pub controls: Controls,
     pub labels: Labels,
-    pub on_dark: Tone,
-    pub on_light: Tone,
 }
 
 impl Default for Palette {
@@ -268,7 +258,6 @@ impl Palette {
     pub fn mix(&self, to: &Palette, t: f32) -> Palette {
         let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
         let mix = |a: Rgb, b: Rgb| -> Rgb { std::array::from_fn(|i| part(a[i], b[i])) };
-        let tone = |a: Tone, b: Tone| Tone { ink: mix(a.ink, b.ink), dim: mix(a.dim, b.dim) };
         let (c, d) = (&self.controls, &to.controls);
         let (l, m) = (&self.labels, &to.labels);
         Palette {
@@ -284,7 +273,6 @@ impl Palette {
             arc: mix(self.arc, to.arc),
             done: mix(self.done, to.done),
             done_low: mix(self.done_low, to.done_low),
-            done_small: mix(self.done_small, to.done_small),
             presets: Presets { ink: mix(self.presets.ink, to.presets.ink), low: mix(self.presets.low, to.presets.low) },
             controls: Controls {
                 start: mix(c.start, d.start),
@@ -304,8 +292,6 @@ impl Palette {
                 sign: mix(l.sign, m.sign),
                 sign_on: mix(l.sign_on, m.sign_on),
             },
-            on_dark: tone(self.on_dark, to.on_dark),
-            on_light: tone(self.on_light, to.on_light),
         }
     }
 }
@@ -688,18 +674,6 @@ pub fn paint(picked: &Picked, glass: u8) -> Palette {
     let end = if inverse { INVERSE } else { RED };
     let (done, done_low) = if day && inverse { (rgb(0x111111), rgb(0x555555)) } else { (end[0], end[1]) };
 
-    let own = lift(top, LEAST);
-    let on_dark = if same || bytes(top) == STEPS[0] {
-        Tone { ink: rgb(0xffffff), dim: rgb(0xa6a6a6) }
-    } else {
-        Tone { ink: bytes(own), dim: bytes(at(h, s * 0.4, (lum(own) * 0.7).min(0.38))) }
-    };
-    let on_light = if s < 0.08 {
-        Tone { ink: rgb(0x000000), dim: rgb(0x666666) }
-    } else {
-        Tone { ink: bytes(at(h, s, 0.03)), dim: bytes(at(h, s * 0.4, 0.133)) }
-    };
-
     Palette {
         ground: bytes(solid),
         glass,
@@ -713,12 +687,9 @@ pub fn paint(picked: &Picked, glass: u8) -> Palette {
         arc: picked.arc.map_or(p2, bytes),
         done,
         done_low,
-        done_small: end[0],
         presets,
         controls,
         labels,
-        on_dark,
-        on_light,
     }
 }
 
@@ -762,9 +733,7 @@ mod tests {
         assert_eq!((p.arc, p.hover), (STEPS[1], STEPS[0]));
         assert_eq!((p.labels.dot, p.labels.dot_busy), (DOT, DOT_BUSY));
         assert_eq!((p.pop, p.tip, p.over), (rgb(0x121212), rgb(0x1a1a1a), rgb(0xffffff)));
-        assert_eq!((p.done, p.done_low, p.done_small), (RED[0], RED[1], RED[0]));
-        assert_eq!(p.on_dark, Tone { ink: rgb(0xffffff), dim: rgb(0xa6a6a6) });
-        assert_eq!(p.on_light, Tone { ink: rgb(0), dim: rgb(0x666666) });
+        assert_eq!((p.done, p.done_low), (RED[0], RED[1]));
     }
 
     #[test]
@@ -775,7 +744,7 @@ mod tests {
         // weaker steps are lighter on white
         assert!(p.steps[5][0] > p.steps[2][0]);
         let p = paint(&Picked::plain(rgb(0xffffff), rgb(0xe0303a)), 0);
-        assert_eq!((p.done, p.done_small), (rgb(0x111111), INVERSE[0]));
+        assert_eq!(p.done, rgb(0x111111));
     }
 
     #[test]

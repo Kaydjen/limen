@@ -1,5 +1,5 @@
-//! The settings of the colours: what is chosen, what is only tried, where the card and the small view
-//! stand, and what of them and of the panel is to be drawn. The panel is their picture while they are open.
+//! The settings of the colours: what is chosen, what is only tried, where the card
+//! stands, and what of them and of the panel is to be drawn. The panel is their picture while they are open.
 
 use std::borrow::Cow;
 
@@ -75,19 +75,6 @@ pub fn card_place(place: &Place, screen: Screen) -> CardPlace {
     CardPlace { rect: Rect { x, y: panel.y, w: SET_W, h: SET_H }, right, wide }
 }
 
-/// The small view: on the other side of the card than the panel, at its own height; without room
-/// there, above the card.
-pub fn sample_place(place: &Place, screen: Screen, card: CardPlace) -> Rect {
-    let own = geometry::rect(place, Size::preview(1), screen);
-    let c = card.rect;
-    let x = if card.right { c.right() + SET_GAP } else { c.x - SET_GAP - own.w };
-    if x >= EDGE_GAP && x + own.w <= screen.w - EDGE_GAP {
-        Rect { x, ..own }
-    } else {
-        Rect { x: c.x + (c.w - own.w) / 2.0, y: (c.y - SET_GAP - own.h).max(EDGE_GAP), ..own }
-    }
-}
-
 /// A countdown as if it ran: its own when there is one, else a sample.
 fn running(c: &Countdown, now: i64) -> Countdown {
     let mut r = c.clone();
@@ -113,12 +100,6 @@ fn line_max(line: LookLine) -> i32 {
 }
 
 impl App {
-    /// Where the card and the small view stand now.
-    fn set_places(&self) -> (CardPlace, Rect) {
-        let card = card_place(&self.place, self.screen);
-        (card, sample_place(&self.place, self.screen, card))
-    }
-
     /// The card at the left side of the panel leaves no room for the round buttons there.
     pub(super) fn takes_left(&self) -> bool {
         self.settings.is_some() && {
@@ -136,11 +117,6 @@ impl App {
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         let both = Rect { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y };
         self.pointer.is_some_and(|p| inside(both, p))
-    }
-
-    /// The pointer is on the small view, which is a part of the settings and does nothing.
-    pub(super) fn on_sample(&self) -> bool {
-        self.settings.is_some() && self.pointer.is_some_and(|p| inside(self.set_places().1, p))
     }
 
     // ---- opening and ending ----
@@ -530,13 +506,5 @@ impl App {
             hover: s.hover,
             held: s.held.map(|(line, _)| line),
         })
-    }
-
-    /// The small view beside the card: the shown countdown as if it ran.
-    pub fn sample(&self, now: i64, inks: Inks) -> Option<view::Sample> {
-        self.settings.as_ref()?;
-        let c = running(self.core.get(self.view), now);
-        let preview = view::Preview { big: fmt(core::remaining(&c, now)), big_ink: inks(Line::Big, ink_tone(&c)), sub: None };
-        Some(view::Sample { rect: self.set_places().1, preview })
     }
 }

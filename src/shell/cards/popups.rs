@@ -1,5 +1,5 @@
-//! The windows of the settings and of the menu: the card with its shadow, the small view beside
-//! it, and the menu with its shadow. A picture is drawn only when what it shows changed, and
+//! The windows of the settings and of the menu: the card with its shadow and the
+//! menu with its shadow. A picture is drawn only when what it shows changed, and
 //! everything of a window that is gone is given back.
 
 use super::*;
@@ -18,7 +18,6 @@ const MENU_FROM: Pose = Pose { dx: 0.0, dy: 0.0, scale: 0.96, alpha: 0.0 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popup {
     Card,
-    Sample,
     Menu,
 }
 
@@ -90,37 +89,10 @@ impl Cards {
         self.slots[CARD_SHADOW].appear(GONE, 0, CARD_FADE_MS, now);
     }
 
-    pub fn show_sample(&mut self, v: &view::Sample, now: i64) {
-        let g = self.geo;
-        let size = (g.len(v.rect.w + 2.0 * PREVIEW_MARGIN), g.len(v.rect.h + 2.0 * PREVIEW_MARGIN));
-        let s = &self.slots[SAMPLE];
-        if (!s.has_pic || s.size != size || self.repaint[SAMPLE] || self.seen_sample.as_ref() != Some(v))
-            && let Some(pic) = self.render(size, |r, pm| r.draw_preview(&v.preview, g.scale, pm))
-        {
-            self.slots[SAMPLE].set_picture(pic, size);
-            self.seen_sample = Some(v.clone());
-            self.repaint[SAMPLE] = false;
-            self.extras_drawn = true;
-        }
-        self.slots[SAMPLE].snap(g.px(v.rect.x - PREVIEW_MARGIN, v.rect.y - PREVIEW_MARGIN), now);
-        self.slots[SAMPLE].appear(GONE, 0, CARD_FADE_MS, now);
-    }
-
-    /// Takes the small view and the shadow of the card off the screen at once, so that what is
-    /// behind the small view can be read.
-    pub fn hide_for_reading(&mut self) {
-        for i in [CARD_SHADOW, SAMPLE] {
-            self.slots[i].free();
-            self.slots[i].tween = Tween::new(GONE, GONE, 0, 0, 0);
-        }
-        self.seen_sample = None;
-    }
-
-    /// The card, its shadow and the small view fade away; `release_idle` frees them then.
+    /// The card and its shadow fade away; `release_idle` frees them then.
     pub fn close_settings(&mut self, now: i64) {
         self.slots[CARD].leave(CARD_FROM, CARD_MOVE_MS, CARD_FADE_MS, now);
         self.slots[CARD_SHADOW].leave(GONE, 0, CARD_FADE_MS, now);
-        self.slots[SAMPLE].leave(GONE, 0, CARD_FADE_MS, now);
     }
 
     // ---- the menu ----
@@ -162,7 +134,7 @@ impl Cards {
     // ---- what is where ----
 
     pub fn popup_of(&self, win: WinId) -> Option<Popup> {
-        [(CARD, Popup::Card), (SAMPLE, Popup::Sample), (MENU, Popup::Menu)]
+        [(CARD, Popup::Card), (MENU, Popup::Menu)]
             .into_iter()
             .find(|&(i, _)| self.slots[i].id() == Some(win))
             .map(|(_, popup)| popup)
@@ -195,24 +167,24 @@ impl Cards {
         v.rows.iter().find(|(_, r)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom()).map(|(item, _)| *item)
     }
 
-    /// The point is on the card, on the small view or on the menu.
+    /// The point is on the card or on the menu.
     pub fn over_popups(&self, p: (i32, i32), now: i64) -> bool {
-        let within = |i: usize, inset: i32| {
+        let within = |i: usize| {
             let s = &self.slots[i];
             let o = s.at(now);
-            s.up() && p.0 >= o.0 + inset && p.0 < o.0 + s.size.0 - inset && p.1 >= o.1 + inset && p.1 < o.1 + s.size.1 - inset
+            s.up() && p.0 >= o.0 && p.0 < o.0 + s.size.0 && p.1 >= o.1 && p.1 < o.1 + s.size.1
         };
-        within(CARD, 0) || within(SAMPLE, self.geo.len(PREVIEW_MARGIN)) || within(MENU, 0)
+        within(CARD) || within(MENU)
     }
 
     pub fn menu_layer(&self) -> Option<&Layer> {
         self.slots[MENU].layer.as_ref()
     }
 
-    /// Gives back the windows of the card and of the small view that have faded away, and the
+    /// Gives back the windows of the card and its shadow that have faded away, and the
     /// caches their drawing left.
     pub(super) fn release_popups(&mut self) {
-        for i in [CARD_SHADOW, CARD, SAMPLE] {
+        for i in [CARD_SHADOW, CARD] {
             if self.slots[i].has_pic && !self.slots[i].on {
                 self.slots[i].destroy();
             }
@@ -220,10 +192,7 @@ impl Cards {
         if !self.slots[CARD].has_pic {
             self.seen_settings = None;
         }
-        if !self.slots[SAMPLE].has_pic {
-            self.seen_sample = None;
-        }
-        if self.extras_drawn && [CARD, SAMPLE, MENU].into_iter().all(|i| !self.slots[i].has_pic) {
+        if self.extras_drawn && [CARD, MENU].into_iter().all(|i| !self.slots[i].has_pic) {
             self.extras_drawn = false;
             if let Some(r) = &mut self.renderer {
                 r.clear_cache();
@@ -248,12 +217,12 @@ mod tests {
         app
     }
 
-    /// Cards that hold the pictures of the card and of the small view, without real windows.
+    /// Cards that hold the pictures of the card and its shadow, without real windows.
     fn shown() -> Cards {
         let app = settings_open();
         let mut c = Cards::new(GEO);
         c.seen_settings = app.settings();
-        for i in [CARD_SHADOW, CARD, SAMPLE] {
+        for i in [CARD_SHADOW, CARD] {
             c.slots[i].set_picture(vec![0; 4], (1, 1));
             c.slots[i].appear(GONE, 0, 0, 0);
         }
@@ -268,7 +237,7 @@ mod tests {
         }
         c.destroy();
         assert!(c.slots.iter().all(|s| !s.has_pic && s.layer.is_none() && !s.on));
-        assert!(c.seen_settings.is_none() && c.seen_sample.is_none() && c.seen_menu.is_none());
+        assert!(c.seen_settings.is_none() && c.seen_menu.is_none());
     }
 
     #[test]
@@ -278,7 +247,7 @@ mod tests {
         c.close_settings(0);
         c.tick(1000);
         c.release_idle();
-        for i in [CARD_SHADOW, CARD, SAMPLE] {
+        for i in [CARD_SHADOW, CARD] {
             assert!(!c.slots[i].has_pic && c.slots[i].pic.capacity() == 0 && c.slots[i].layer.is_none(), "{i}");
         }
         assert!(c.seen_settings.is_none() && !c.extras_drawn && c.renderer.is_none());

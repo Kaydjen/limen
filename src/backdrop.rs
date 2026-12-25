@@ -6,7 +6,6 @@
 use std::sync::OnceLock;
 
 use crate::consts::*;
-use crate::look::Palette;
 use crate::app::InkTone;
 use crate::view::Ink;
 
@@ -87,9 +86,6 @@ pub struct Chooser {
     light: bool,
     halo: [bool; LINES],
     lums: Vec<f32>,
-    /// The colours that decide about the halo, and those on the screen, which may still be on their way there.
-    palette: Palette,
-    shown: Palette,
 }
 
 impl Default for Chooser {
@@ -101,12 +97,7 @@ impl Default for Chooser {
 impl Chooser {
     /// Before the first reading: white digits with the halo.
     pub fn new() -> Self {
-        Chooser { light: false, halo: [true; LINES], lums: Vec::new(), palette: Palette::default(), shown: Palette::default() }
-    }
-
-    /// The colours the inks are taken from.
-    pub fn set_palette(&mut self, palette: Palette, shown: Palette) {
-        (self.palette, self.shown) = (palette, shown);
+        Chooser { light: false, halo: [true; LINES], lums: Vec::new() }
     }
 
     pub fn is_light(&self) -> bool {
@@ -127,8 +118,8 @@ impl Chooser {
 
     pub fn ink(&mut self, line: usize, tone: InkTone) -> Ink {
         let line = line.min(LINES - 1);
-        let rgb = tone_rgb(&self.palette, self.light, tone);
-        let on_dark = tone_rgb(&self.shown, false, tone);
+        let rgb = tone_rgb(self.light, tone);
+        let on_dark = tone_rgb(false, tone);
         if self.lums.is_empty() {
             return Ink { rgb: on_dark, halo: self.halo[line], on_light: false };
         }
@@ -141,17 +132,17 @@ impl Chooser {
         if halo {
             Ink { rgb: on_dark, halo, on_light: false }
         } else {
-            Ink { rgb: tone_rgb(&self.shown, self.light, tone), halo, on_light: self.light }
+            Ink { rgb, halo, on_light: self.light }
         }
     }
 }
 
-fn tone_rgb(palette: &Palette, light: bool, tone: InkTone) -> Rgb {
-    let of = if light { palette.on_light } else { palette.on_dark };
+fn tone_rgb(light: bool, tone: InkTone) -> Rgb {
+    let (ink, dim) = if light { (INK_ON_LIGHT, DIM_ON_LIGHT) } else { (INK_ON_DARK, DIM_ON_DARK) };
     match tone {
-        InkTone::Normal => of.ink,
-        InkTone::Paused => of.dim,
-        InkTone::Finished => palette.done_small,
+        InkTone::Normal => ink,
+        InkTone::Paused => dim,
+        InkTone::Finished => INK_FINISHED,
     }
 }
 
@@ -172,10 +163,6 @@ mod tests {
         Ink { rgb, halo, on_light }
     }
 
-    fn colours() -> Palette {
-        Palette::default()
-    }
-
     fn pack(r: u8, g: u8, b: u8) -> u32 {
         (r as u32) << 16 | (g as u32) << 8 | b as u32
     }
@@ -191,19 +178,19 @@ mod tests {
     #[test]
     fn first_choice_is_white_with_halo() {
         let mut c = Chooser::new();
-        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_dark.ink, true, false));
-        assert_eq!(c.ink(1, InkTone::Paused), ink(colours().on_dark.dim, true, false));
+        assert_eq!(c.ink(0, InkTone::Normal), ink(INK_ON_DARK, true, false));
+        assert_eq!(c.ink(1, InkTone::Paused), ink(DIM_ON_DARK, true, false));
     }
 
     #[test]
     fn flat_backgrounds() {
         let mut c = Chooser::new();
         c.update(&[0.006]);
-        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_dark.ink, false, false));
+        assert_eq!(c.ink(0, InkTone::Normal), ink(INK_ON_DARK, false, false));
         c.update(&[0.85]);
-        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_light.ink, false, true));
-        assert_eq!(c.ink(0, InkTone::Paused), ink(colours().on_light.dim, false, true));
-        assert_eq!(c.ink(0, InkTone::Finished), ink(colours().done_small, false, true));
+        assert_eq!(c.ink(0, InkTone::Normal), ink(INK_ON_LIGHT, false, true));
+        assert_eq!(c.ink(0, InkTone::Paused), ink(DIM_ON_LIGHT, false, true));
+        assert_eq!(c.ink(0, InkTone::Finished), ink(INK_FINISHED, false, true));
     }
 
     #[test]
@@ -213,7 +200,7 @@ mod tests {
         c.update(&lums);
         let ink = c.ink(0, InkTone::Normal);
         assert!(ink.halo);
-        assert_eq!(ink.rgb, colours().on_dark.ink);
+        assert_eq!(ink.rgb, INK_ON_DARK);
     }
 
     #[test]

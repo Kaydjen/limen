@@ -261,7 +261,7 @@ pub struct Menu {
     pub hover: Option<MenuItem>,
 }
 
-// ---- the settings card and the small view ----
+// ---- the settings card ----
 
 /// The signs at the top of the card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -334,12 +334,4 @@ pub struct Settings {
     pub hover: Option<SetHit>,
     /// The line that is being dragged.
     pub held: Option<Line>,
-}
-
-/// The small view beside the card: how Preview would look over the screen there.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Sample {
-    /// Logical px of the panel's monitor.
-    pub rect: Rect,
-    pub preview: Preview,
 }

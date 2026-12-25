@@ -6,7 +6,6 @@ use std::cell::RefCell;
 use super::Shell;
 use crate::app::{InkTone, Line};
 use crate::backdrop::{self, Chooser};
-use crate::look::Palette;
 use crate::panel::Vis;
 use crate::platform::windows::{ReadResult, Rect as Px};
 use crate::view::Ink;
@@ -46,10 +45,6 @@ impl Ground {
         self.chooser.borrow_mut().ink(line as usize, t)
     }
 
-    pub fn set_palette(&mut self, palette: Palette, shown: Palette) {
-        self.chooser.get_mut().set_palette(palette, shown);
-    }
-
     pub fn busy(&self) -> bool {
         self.ask.is_some()
     }
@@ -82,12 +77,6 @@ impl Ground {
     pub fn cancel(&mut self) {
         self.ask = None;
         self.next_read = None;
-    }
-
-    /// A reading of a place where nothing of ours is on the screen: all of it is the background.
-    pub fn begin_bare(&mut self, (w, h): (i32, i32)) {
-        let n = (w.max(0) * h.max(0)) as usize;
-        self.begin(Ask { ours: vec![0; n * 4], mask: vec![0; n] });
     }
 
     fn begin(&mut self, ask: Ask) {
@@ -175,10 +164,6 @@ impl Shell {
 
     /// The answer is there. Redraws when an ink changed and lets a held panel out.
     pub(super) fn on_ground_read(&mut self, now: i64) {
-        // one reader for both: the answer goes to whoever asked
-        if self.on_sample_read(now) {
-            return;
-        }
         let changed = self.reader.take().is_some_and(|r| self.ground.finish(r, now));
         if changed && self.app.vis() == Vis::Preview && self.held.is_none() {
             self.redraw(now, false);

@@ -58,8 +58,6 @@ impl Shell {
         let mut cards = Cards::new(geo);
         cards.set_edge(app.place().edge);
         cards.set_palette(palette);
-        let mut ground = Ground::new();
-        ground.set_palette(palette, palette);
         let tray = Tray::new(&hub, &unpremultiply(ui::tray_icon(TRAY_ICON_PX).data()), TRAY_ICON_PX as i32, TRAY_ICON_PX as i32);
         Some(Shell {
             reader: ScreenReader::new(&hub),
@@ -73,7 +71,7 @@ impl Shell {
             cards,
             mouse: Mouse::default(),
             popups: Default::default(),
-            ground,
+            ground: Ground::new(),
             fade: Fade::new(palette),
             windows_colour,
             gate: GameGate::default(),

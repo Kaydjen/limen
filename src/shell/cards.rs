@@ -255,11 +255,10 @@ const EXPANDED: usize = 3;
 const ROUND_SHADOWS: usize = 4;
 const ROUNDS: usize = 5;
 const CARD: usize = 6;
-const SAMPLE: usize = 7;
-const TIP: usize = 8;
-const MENU_SHADOW: usize = 9;
-const MENU: usize = 10;
-const WINDOWS: usize = 11;
+const TIP: usize = 7;
+const MENU_SHADOW: usize = 8;
+const MENU: usize = 9;
+const WINDOWS: usize = 10;
 
 /// The mouse goes through the shadows and the hint.
 fn windows() -> [Slot; WINDOWS] {
@@ -298,7 +297,6 @@ pub struct Cards {
     seen_rounds: Option<view::Rounds>,
     seen_tip: Option<TipShown>,
     seen_settings: Option<view::Settings>,
-    seen_sample: Option<view::Sample>,
     seen_menu: Option<view::Menu>,
     /// The monitor of the menu.
     menu_geo: Geo,
@@ -346,7 +344,6 @@ impl Cards {
             seen_rounds: None,
             seen_tip: None,
             seen_settings: None,
-            seen_sample: None,
             seen_menu: None,
             menu_geo: geo,
             extras_drawn: false,
@@ -373,18 +370,17 @@ impl Cards {
         for (i, s) in self.slots.iter_mut().enumerate() {
             match i {
                 MENU_SHADOW | MENU => {}
-                CARD_SHADOW | CARD | SAMPLE => s.destroy(),
+                CARD_SHADOW | CARD => s.destroy(),
                 _ => s.forget(),
             }
         }
         self.seen_settings = None;
-        self.seen_sample = None;
         // a hint is not drawn again: it goes
         self.slots[TIP].free();
         self.seen_tip = None;
     }
 
-    /// Other colours: every picture is drawn again by the next update; what is on the screen stays until then.
+    /// Other colours: every picture but the small view, which has none of them, is drawn again by the next update; what is on the screen stays until then.
     pub fn set_palette(&mut self, palette: Palette) {
         if palette == self.palette {
             return;
@@ -393,7 +389,6 @@ impl Cards {
         if let Some(r) = &mut self.renderer {
             r.set_palette(palette);
         }
-        self.seen_preview = None;
         self.seen_expanded = None;
         self.seen_rounds = None;
         // their pictures stay until then: what they show is still needed for the clicks
@@ -688,7 +683,6 @@ impl Cards {
         self.seen_rounds = None;
         self.seen_tip = None;
         self.seen_settings = None;
-        self.seen_sample = None;
         self.seen_menu = None;
         self.extras_drawn = false;
         self.current = None;
@@ -744,7 +738,7 @@ impl Cards {
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let shadow = expanded && i == SHADOW;
             // the settings stand where they stood, so they only move by as much
-            let settings = matches!(i, CARD_SHADOW | CARD | SAMPLE) && slot.up();
+            let settings = matches!(i, CARD_SHADOW | CARD) && slot.up();
             if i == card || shadow || settings {
                 let p = if settings { along } else if shadow { Pose { scale: 1.0, ..pose } } else { pose };
                 slot.tween = Tween::new(p, p, now, 0, 0);
@@ -767,7 +761,7 @@ impl Cards {
         if self.drag.take().is_none() {
             return;
         }
-        for i in [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, CARD, SAMPLE] {
+        for i in [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, CARD] {
             let s = &mut self.slots[i];
             let to = s.tween.target();
             if (to.dx, to.dy) != (0.0, 0.0) {
@@ -934,11 +928,11 @@ mod tests {
 
     #[test]
     fn the_windows_go_from_the_shadow_up_to_the_hint_and_three_let_the_mouse_through() {
-        let order = [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, ROUND_SHADOWS, ROUNDS, CARD, SAMPLE, TIP, MENU_SHADOW, MENU];
+        let order = [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, ROUND_SHADOWS, ROUNDS, CARD, TIP, MENU_SHADOW, MENU];
         assert_eq!(order, std::array::from_fn(|i| i), "the menu lies over the hint, the hint over the settings");
         assert_eq!(WINDOWS, MENU + 1);
         let through: Vec<bool> = Cards::new(geo()).slots.iter().map(|s| s.click_through).collect();
-        assert_eq!(through, [true, true, false, false, true, false, false, false, true, true, false]);
+        assert_eq!(through, [true, true, false, false, true, false, false, true, true, false]);
     }
 
     #[test]

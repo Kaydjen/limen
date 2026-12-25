@@ -106,10 +106,6 @@ fn ring(a: &App, now: i64) -> (RingKind, String, String) {
     }
 }
 
-fn ink(_: Line, _: InkTone) -> Ink {
-    Ink { rgb: [255; 3], halo: false, on_light: false }
-}
-
 fn worn(a: &App, group: Group) -> Choice {
     a.look().groups[group as usize].choice
 }
@@ -632,13 +628,6 @@ fn a_stand_in_stands_still_while_the_clock_beside_it_moves_on() {
     assert!(wake <= 62_000);
 }
 
-#[test]
-fn the_small_view_shows_the_countdown_as_if_it_ran() {
-    let a = settings();
-    assert_eq!(a.sample(2000, &ink).map(|s| s.preview.big), Some("12:34".to_string()));
-    assert!(expanded().sample(2000, &ink).is_none());
-}
-
 // ---- colours, saving, Windows ----
 
 #[test]
@@ -733,17 +722,7 @@ fn start_with_windows_is_read_on_opening_and_shows_what_is_set() {
 // ---- places ----
 
 #[test]
-fn a_click_on_the_small_view_does_nothing_at_all() {
-    let mut a = settings();
-    let s = a.sample(2000, &ink).expect("sample").rect;
-    point(&mut a, (s.x + s.w / 2.0, s.y + s.h / 2.0), 2100);
-    let fx = a.event(Event::OutsidePress, 2100);
-    assert!(a.settings().is_some() && a.vis() == Vis::Expanded);
-    assert!(!fx.iter().any(|e| matches!(e, Effect::GiveKeyboard { .. } | Effect::Save | Effect::Hide)));
-}
-
-#[test]
-fn card_and_small_view_follow_a_dragged_panel_and_the_side_is_chosen_on_drop() {
+fn the_card_follows_a_dragged_panel_and_the_side_is_chosen_on_drop() {
     let mut a = settings();
     assert!(!card(&a).right);
     let before = card(&a).rect;
@@ -754,7 +733,6 @@ fn card_and_small_view_follow_a_dragged_panel_and_the_side_is_chosen_on_drop() {
     a.event(Event::Dropped(Rect { x: 8.0, y: 400.0, w: 132.0, h: 62.0 }), 2300);
     assert!(card(&a).right);
     assert_ne!(card(&a).rect, before);
-    assert!(a.sample(2300, &ink).is_some_and(|s| s.rect.x > card(&a).rect.right()));
 }
 
 #[test]
@@ -764,13 +742,13 @@ fn the_card_stands_beside_the_panel_and_clear_of_the_round_buttons() {
         let place = Place { edge, anchor, offset };
         let c = card_place(&place, screen);
         let panel = geometry::rect(&place, Size::expanded(), screen);
-        (c.right, c.wide, c.rect.x - panel.x, sample_place(&place, screen, c))
+        (c.right, c.wide, c.rect.x - panel.x)
     };
-    let (right, wide, dx, sample) = at(Edge::Bottom, Anchor::End, 0.0);
-    assert!(!right && !wide && dx == -(SET_W + SET_GAP) && sample.x < 1419.0 - SET_W);
-    let (right, wide, dx, _) = at(Edge::Left, Anchor::Center, 0.0);
+    let (right, wide, dx) = at(Edge::Bottom, Anchor::End, 0.0);
+    assert!(!right && !wide && dx == -(SET_W + SET_GAP));
+    let (right, wide, dx) = at(Edge::Left, Anchor::Center, 0.0);
     assert!(right && !wide && dx > 0.0);
-    let (right, wide, dx, _) = at(Edge::Right, Anchor::Start, 0.0);
+    let (right, wide, dx) = at(Edge::Right, Anchor::Start, 0.0);
     assert!(!right && wide && dx == -(SET_W + SET_GAP_WIDE));
 
     let left_of_card = |a: &App| a.arc().at.iter().any(|p| p.0 < 0.0);

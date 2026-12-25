@@ -1,41 +1,24 @@
-//! The settings and the menu on the screen: their windows follow the app, the small view reads
-//! what is behind it, and the messages of their windows become events.
+//! The settings and the menu on the screen: their windows follow the app, and the messages of their windows become events.
 
 use super::cards::{Geo, Popup};
-use super::ground::Ground;
 use super::mouse::{Mouse, changed};
 use super::{Shell, now_ms};
 use crate::app::{Event, Spot};
 use crate::geometry::Rect;
 use crate::platform::windows::input::Event as Input;
 use crate::platform::windows::screen::{self, Rect as ScreenRect};
-use crate::platform::windows::{Rect as Px, WinId, pointer};
+use crate::platform::windows::{WinId, pointer};
 use crate::view::{MenuItem, SetHit};
-
-/// The screen is composed again after a window left it; a reading before that may still see it.
-const SETTLE_MS: i64 = 50;
-/// The reader was busy with another reading.
-const RETRY_MS: i64 = 30;
 
 #[derive(Default)]
 pub(super) struct Popups {
     /// Their windows may show something else than the app wants.
     pub due: bool,
-    pub sample: Option<SampleRead>,
     /// The monitor the menu was asked for on.
     pub menu_geo: Option<Geo>,
     /// What the left button went down on.
     card_press: Option<SetHit>,
     menu_press: Option<MenuItem>,
-}
-
-/// What is behind the small view: read once for a place, with a chooser of inks of its own.
-pub(super) struct SampleRead {
-    ground: Ground,
-    /// The place it was read for.
-    place: Option<(Rect, Geo)>,
-    due: Option<i64>,
-    read: bool,
 }
 
 impl Popups {
@@ -46,10 +29,6 @@ impl Popups {
     /// A line is being dragged: no window is raised meanwhile.
     pub fn line_held(&self) -> bool {
         matches!(self.card_press, Some(SetHit::Line(_)))
-    }
-
-    pub fn next_read(&self) -> Option<i64> {
-        self.sample.as_ref().and_then(|s| s.due)
     }
 }
 
@@ -81,23 +60,6 @@ impl Shell {
             && let Some(view) = self.app.settings()
         {
             self.cards.show_settings(&view, now);
-            self.sync_sample(now);
-        }
-    }
-
-    fn sync_sample(&mut self, now: i64) {
-        let s = self.popups.sample.get_or_insert_with(|| SampleRead { ground: Ground::new(), place: None, due: None, read: false });
-        s.ground.set_palette(self.fade.target(), self.fade.shown());
-        let ground = &s.ground;
-        let Some(view) = self.app.sample(now, &|line, tone| ground.ink(line, tone)) else { return };
-        let place = Some((view.rect, self.cards.geo()));
-        if s.place != place {
-            (s.place, s.read, s.due) = (place, false, Some(now + SETTLE_MS));
-            s.ground.cancel();
-            self.cards.hide_for_reading();
-        }
-        if s.read {
-            self.cards.show_sample(&view, now);
             self.cards.show_card_shadow(now);
         }
     }
@@ -111,13 +73,11 @@ impl Shell {
         }
         if self.app.settings().is_none() {
             self.cards.close_settings(now);
-            self.popups.sample = None;
             self.popups.card_press = None;
         }
     }
 
     pub(super) fn step_popups(&mut self, now: i64) {
-        self.sample_due(now);
         if std::mem::take(&mut self.popups.due) {
             self.sync_popups(now);
             self.drop_popups(now);
@@ -147,40 +107,9 @@ impl Shell {
         }
     }
 
-    // ---- what is behind the small view ----
-
-    /// Asks for the reading of the place of the small view when it is due.
-    fn sample_due(&mut self, now: i64) {
-        let suspended = self.suspended();
-        let Some(s) = self.popups.sample.as_mut() else { return };
-        if s.due.is_none_or(|t| t > now) || suspended {
-            return;
-        }
-        let Some((rect, geo)) = s.place else { return };
-        let (left, top) = geo.px(rect.x, rect.y);
-        let (w, h) = (geo.len(rect.w), geo.len(rect.h));
-        if self.ground.busy() || !self.reader.request(Px { left, top, right: left + w, bottom: top + h }) {
-            s.due = Some(now + RETRY_MS);
-            return;
-        }
-        s.ground.begin_bare((w, h));
-        s.due = None;
-    }
-
-    /// Takes the answer of the reader if the small view was waiting for it.
-    pub(super) fn on_sample_read(&mut self, now: i64) -> bool {
-        let Some(s) = self.popups.sample.as_mut().filter(|s| s.ground.busy()) else { return false };
-        if let Some(result) = self.reader.take() {
-            s.ground.finish(result, now);
-            s.read = true;
-            self.popups.due = true;
-        }
-        true
-    }
-
     // ---- messages of their windows ----
 
-    /// Takes a mouse message that is for the card, the small view or the menu.
+    /// Takes a mouse message that is for the card or the menu.
     pub(super) fn popup_mouse(&mut self, e: &Input, now: i64) -> bool {
         match *e {
             Input::MouseMove { win, x, y } => self.popup_move(win, (x, y), now),
@@ -207,7 +136,6 @@ impl Shell {
                 _ => self.hover_card(self.cards.settings_hit(p, now), now),
             },
             Popup::Menu => self.hover_menu_item(self.cards.menu_hit(p), now),
-            Popup::Sample => {}
         }
         true
     }
@@ -257,7 +185,6 @@ impl Shell {
                     self.cards.capture(win, true);
                 }
             }
-            Popup::Sample => {}
         }
         true
     }

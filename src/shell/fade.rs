@@ -31,11 +31,6 @@ impl Fade {
         self.shown
     }
 
-    /// The colours they are going to.
-    pub fn target(&self) -> Palette {
-        self.to
-    }
-
     pub fn running(&self) -> bool {
         self.start.is_some()
     }

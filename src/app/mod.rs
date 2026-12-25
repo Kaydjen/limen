@@ -31,7 +31,7 @@ use tip::{TipTimer, Words};
 
 pub use crate::panel::Vis;
 pub use menu::{MenuItem, Spot, menu_rect};
-pub use settings::{CardPlace, card_place, sample_place};
+pub use settings::{CardPlace, card_place};
 pub use saved::{Saved, SavedCd};
 
 const DAY_MS: i64 = 86_400_000;
@@ -934,15 +934,13 @@ impl App {
                 if self.close_menu() {
                     self.menu_lost_at = Some(now);
                 }
-                if !self.on_sample() {
-                    // a click outside ends the settings and then does to the panel what it always does; the
-                    // strip between the panel and the edge of the screen is not outside
-                    let c = self.ctx();
-                    if !self.sm.in_region(&c) {
-                        self.close_settings(fx);
-                    }
-                    self.panel(now, fx, |sm, c, now| sm.on_down(c, now));
+                // a click outside ends the settings and then does to the panel what it always does; the
+                // strip between the panel and the edge of the screen is not outside
+                let c = self.ctx();
+                if !self.sm.in_region(&c) {
+                    self.close_settings(fx);
                 }
+                self.panel(now, fx, |sm, c, now| sm.on_down(c, now));
             }
             Event::Key(key) if self.menu.is_some() => {
                 if key == Key::Escape {

@@ -105,10 +105,9 @@ impl Shell {
         }
     }
 
-    /// Everything is drawn in the colours of this moment from now on.
+    /// All but the small view is drawn in the colours of this moment from now on.
     pub(super) fn wear_colours(&mut self) {
         self.cards.set_palette(self.fade.shown());
-        self.ground.set_palette(self.fade.target(), self.fade.shown());
         self.tip = None;
     }
 
