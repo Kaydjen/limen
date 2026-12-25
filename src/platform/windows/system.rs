@@ -21,6 +21,8 @@ use super::util::{NAME, from_wide, wide};
 const MUTEX_NAME: &str = "Local\\limen-single-instance";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VALUE: &str = "limen";
+const DWM_KEY: &str = "Software\\Microsoft\\Windows\\DWM";
+const ACCENT_VALUE: &str = "AccentColor";
 
 /// Per-monitor DPI awareness (v2), set by call instead of a manifest. Call before any window.
 pub fn set_dpi_aware() {
@@ -130,6 +132,31 @@ pub fn autostart_remove() -> bool {
     }
 }
 
+/// The accent colour that Windows is set to, where it can be read.
+pub fn accent_colour() -> Option<[u8; 3]> {
+    let mut value = 0u32;
+    let mut len = 4u32;
+    // SAFETY: the value is asked for as a DWORD only and the buffer is one.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(DWM_KEY).as_ptr(),
+            wide(ACCENT_VALUE).as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut value).cast(),
+            &mut len,
+        )
+    };
+    (r == 0).then(|| from_abgr(value))
+}
+
+/// The value is stored as `0xAABBGGRR`.
+fn from_abgr(v: u32) -> [u8; 3] {
+    let [r, g, b, _] = v.to_le_bytes();
+    [r, g, b]
+}
+
 /// `%APPDATA%\limen`, created when missing.
 pub fn state_dir() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("limen");
@@ -207,6 +234,11 @@ pub fn clock_h12() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accent_colour_is_stored_blue_first() {
+        assert_eq!(from_abgr(0xff33_2211), [0x11, 0x22, 0x33]);
+    }
 
     #[test]
     fn run_value_is_quoted() {

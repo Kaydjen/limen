@@ -95,7 +95,7 @@ fn composite_black(pm: &mut Pixmap, rest: &[f32], (w, h): (usize, usize), (x0, y
 fn catch_clicks(v: &Preview, s: f32, pm: &mut Pixmap) {
     let card = Rect::new(0.0, 0.0, PREVIEW_W, preview_height(v));
     let (pw, ph) = (pm.width() as usize, pm.height() as usize);
-    let clear = if v.big_ink.rgb[0] < 128 { [1; 4] } else { [0, 0, 0, 1] };
+    let clear = if v.big_ink.on_light { [1; 4] } else { [0, 0, 0, 1] };
     let data = pm.data_mut();
     for y in 0..ph {
         for x in 0..pw {

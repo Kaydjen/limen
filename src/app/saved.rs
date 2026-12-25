@@ -3,6 +3,7 @@
 use crate::consts::*;
 use crate::core::{Countdown, Kind};
 use crate::geometry::{Anchor, Edge, Place};
+use crate::look::{self, Choice, GROUPS, Look, Outfit, Wear};
 
 const DAY_MS: i64 = 86_400_000;
 /// Upper bound for durations read from a file.
@@ -32,6 +33,7 @@ pub struct Saved {
     pub games_once: bool,
     /// The three presets in seconds, shared by both countdowns.
     pub presets: [i64; 3],
+    pub look: Look,
 }
 
 impl SavedCd {
@@ -52,11 +54,17 @@ impl Default for Saved {
             nonstop: [false; 2],
             games_once: true,
             presets: PRESETS_DEF,
+            look: Look::default(),
         }
     }
 }
 
 const NAMES: [&str; 2] = ["main", "second"];
+/// The groups of the look in the order of `Group::ALL`.
+const GROUP_NAMES: [&str; GROUPS] = ["panel", "time", "running", "presets", "controls", "labels", "hover"];
+const LOOK: &str = "look_";
+const MIX: &str = "look_mix_";
+const OWN: &str = "_own";
 
 fn edge_name(e: Edge) -> &'static str {
     match e {
@@ -114,6 +122,54 @@ fn parse_presets(v: &str) -> Option<[i64; 3]> {
     all?.try_into().ok()
 }
 
+fn choice_name(c: Choice) -> String {
+    match c {
+        Choice::Ready(n) => format!("ready:{n}"),
+        Choice::Windows => "windows".into(),
+        Choice::Own => "own".into(),
+        Choice::Same => "same".into(),
+    }
+}
+
+fn parse_choice(v: &str, group: usize) -> Option<Choice> {
+    match v {
+        "windows" => Some(Choice::Windows),
+        "own" => Some(Choice::Own),
+        "same" => look::Group::ALL[group].can_follow().then_some(Choice::Same),
+        _ => v.strip_prefix("ready:")?.parse().ok().filter(|&n| usize::from(n) < look::READY).map(Choice::Ready),
+    }
+}
+
+/// Hue and strength of a group's own colour.
+fn parse_own(v: &str) -> Option<(u16, u8)> {
+    let (hue, strength) = v.split_once(',')?;
+    let hue = hue.trim().parse().ok().filter(|&h| h <= look::MAX_HUE)?;
+    let strength = strength.trim().parse().ok().filter(|&s| s <= look::MAX_STRENGTH)?;
+    Some((hue, strength))
+}
+
+/// The mixture is taken only whole: every line of every group, and no theme.
+fn parse_mix(text: &str) -> Option<Outfit> {
+    let mut choices = [None; GROUPS];
+    let mut owns = [None; GROUPS];
+    for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
+        let Some(name) = k.trim().strip_prefix(MIX) else { continue };
+        let (name, own) = name.strip_suffix(OWN).map_or((name, false), |n| (n, true));
+        let Some(i) = GROUP_NAMES.iter().position(|x| *x == name) else { continue };
+        if own {
+            owns[i] = parse_own(v.trim());
+        } else {
+            choices[i] = parse_choice(v.trim(), i);
+        }
+    }
+    let mut mix = Look::default().groups;
+    for (i, w) in mix.iter_mut().enumerate() {
+        let (hue, strength) = owns[i]?;
+        *w = Wear { choice: choices[i]?, hue, strength };
+    }
+    Look { groups: mix, ..Look::default() }.theme().is_none().then_some(mix)
+}
+
 impl Saved {
     pub fn to_text(&self) -> String {
         let mut t = String::new();
@@ -124,6 +180,14 @@ impl Saved {
         line("pinned", self.pinned.to_string());
         line("games_once", self.games_once.to_string());
         line("presets", self.presets.map(|p| p.to_string()).join(","));
+        line(&format!("{LOOK}glass"), self.look.glass.to_string());
+        let outfits = [(LOOK, Some(&self.look.groups)), (MIX, self.look.mix.as_ref())];
+        for (prefix, outfit) in outfits {
+            for (name, w) in GROUP_NAMES.iter().zip(outfit.into_iter().flatten()) {
+                line(&format!("{prefix}{name}"), choice_name(w.choice));
+                line(&format!("{prefix}{name}{OWN}"), format!("{},{}", w.hue, w.strength));
+            }
+        }
         for i in 0..2 {
             let n = NAMES[i];
             let c = &self.cd[i];
@@ -150,6 +214,7 @@ impl Saved {
                 s.set(k.trim(), v.trim());
             }
         }
+        s.look.mix = parse_mix(text);
         for i in 0..2 {
             if s.cd[i].base < 1 {
                 s.cd[i].base = s.armed[i];
@@ -170,12 +235,27 @@ impl Saved {
             "pinned" => self.pinned = parse_bool(v).unwrap_or(self.pinned),
             "games_once" => self.games_once = parse_bool(v).unwrap_or(self.games_once),
             "presets" => self.presets = parse_presets(v).unwrap_or(PRESETS_DEF),
+            "look_glass" => self.look.glass = v.parse().ok().filter(|&n| n <= look::MAX_GLASS).unwrap_or(0),
+            _ if key.starts_with(LOOK) => self.set_look(&key[LOOK.len()..], v),
             _ => {
                 let named = key.split_once('_').and_then(|(n, f)| NAMES.iter().position(|x| *x == n).map(|i| (i, f)));
                 if let Some((i, field)) = named {
                     self.set_countdown(i, field, v);
                 }
             }
+        }
+    }
+
+    /// One line of what is worn; the lines of the mixture are read apart, as one.
+    fn set_look(&mut self, key: &str, v: &str) {
+        let (name, own) = key.strip_suffix(OWN).map_or((key, false), |n| (n, true));
+        let Some(i) = GROUP_NAMES.iter().position(|x| *x == name) else { return };
+        let fresh = Look::default().groups[i];
+        let w = &mut self.look.groups[i];
+        if own {
+            (w.hue, w.strength) = parse_own(v).unwrap_or((fresh.hue, fresh.strength));
+        } else {
+            w.choice = parse_choice(v, i).unwrap_or(fresh.choice);
         }
     }
 

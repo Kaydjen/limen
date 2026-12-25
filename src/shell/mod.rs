@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::app::{App, Event};
+use crate::consts::Rgb;
 use crate::platform::windows::sound::Sound;
 use crate::platform::windows::timers::{self, CoalescedTimer, ExactTimer};
 use crate::platform::windows::{
@@ -44,6 +45,8 @@ pub struct Shell {
     cards: Cards,
     mouse: Mouse,
     ground: Ground,
+    /// The accent colour of Windows, where there is one.
+    windows_colour: Option<Rgb>,
     gate: GameGate,
     monitor: String,
     state_path: Option<PathBuf>,
@@ -132,7 +135,10 @@ impl Shell {
             }
             E::FocusLost { win } => self.on_focus_lost(win, now),
             E::DisplayChanged | E::DpiChanged { .. } => self.refresh_monitor(now),
-            E::SettingChanged => self.read_time_format(now),
+            E::SettingChanged => {
+                self.read_time_format(now);
+                self.read_accent_colour(now);
+            }
             E::TimeChanged | E::Resume => self.feed(Event::Clock { wall_ms: system::wall_ms() }, now),
             E::SessionLock | E::DisplayOff => self.set_suspended(e, true, now),
             E::SessionUnlock | E::DisplayOn => self.set_suspended(e, false, now),

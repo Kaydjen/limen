@@ -3,6 +3,7 @@ use crate::arc::Arc;
 use crate::ui::layout;
 use crate::view::{Dot, Faces, Round};
 use crate::geometry::{Anchor, Edge};
+use crate::look::{Choice, Look, Wear};
 
 const STRIP_AT: (f32, f32) = (1550.0, 958.0);
 const IN_PREVIEW: (f32, f32) = (1550.0, 910.0);
@@ -78,8 +79,12 @@ fn presets(a: &App) -> [i64; 3] {
     a.saved(a.now, WALL).presets
 }
 
+const WHITE: Rgb = [255; 3];
+const GREY: Rgb = [0xa6; 3];
+const RED: Rgb = [0xe5, 0x38, 0x3b];
+
 fn ink(_: Line, t: InkTone) -> Ink {
-    Ink { rgb: if t == InkTone::Finished { ACCENT } else { INK_ON_DARK }, halo: false }
+    Ink { rgb: if t == InkTone::Finished { RED } else { WHITE }, halo: false, on_light: false }
 }
 
 fn count(fx: &[Effect], f: impl Fn(&Effect) -> bool) -> usize {
@@ -1196,8 +1201,8 @@ fn toggle_pauses_and_resumes_and_stop_resets() {
     click(&mut a, Hit::Start, t);
     click(&mut a, Hit::Toggle, t + 5000);
     assert_eq!(state_of(&a, Id::Main).kind, Kind::Paused);
-    let p = a.preview(0, t + 9000, &|_, tone| Ink { rgb: if tone == InkTone::Paused { DIM_ON_DARK } else { INK_ON_DARK }, halo: false });
-    assert_eq!(p.big_ink.rgb, DIM_ON_DARK);
+    let p = a.preview(0, t + 9000, &|_, tone| Ink { rgb: if tone == InkTone::Paused { GREY } else { WHITE }, halo: false, on_light: false });
+    assert_eq!(p.big_ink.rgb, GREY);
     click(&mut a, Hit::Toggle, t + 9400);
     assert_eq!(state_of(&a, Id::Main).kind, Kind::Running);
     click(&mut a, Hit::Stop, t + 9500);
@@ -1578,4 +1583,85 @@ fn a_paused_timer_at_rest_wakes_only_for_its_clock_time() {
     a.event(Event::Tick, settle);
     let minute = settle + MINUTE - (WALL + settle + 25 * MINUTE).rem_euclid(MINUTE);
     assert_eq!(a.next_wake(settle), Some(minute));
+}
+
+/// A look with every kind of choice; the mixture is not what is worn.
+fn mixed_look() -> Look {
+    let wear = |choice, hue, strength| Wear { choice, hue, strength };
+    let worn = [
+        wear(Choice::Own, 210, 60),
+        wear(Choice::Windows, 0, 0),
+        wear(Choice::Ready(4), 359, 100),
+        wear(Choice::Same, 12, 34),
+        wear(Choice::Own, 1, 2),
+        wear(Choice::Ready(2), 3, 4),
+        wear(Choice::Same, 5, 6),
+    ];
+    let mut mix = worn;
+    mix[0] = wear(Choice::Ready(1), 7, 8);
+    Look { glass: 20, groups: worn, mix: Some(mix) }
+}
+
+fn read_look(text: &str) -> Look {
+    Saved::from_text(text).look
+}
+
+#[test]
+fn the_look_round_trips() {
+    let s = Saved { look: mixed_look(), ..Saved::default() };
+    let text = s.to_text();
+    assert_eq!(Saved::from_text(&text), s);
+    for line in ["look_glass = 20", "look_panel = own", "look_panel_own = 210,60", "look_time = windows", "look_running = ready:4", "look_presets = same", "look_mix_panel = ready:1", "look_mix_panel_own = 7,8"] {
+        assert!(text.lines().any(|l| l == line), "{line}");
+    }
+    // without a mixture none of its lines are written
+    assert!(!Saved::default().to_text().contains("look_mix_"));
+}
+
+#[test]
+fn a_file_without_the_look_gives_the_first_colours() {
+    let old = "edge = left\npinned = true\nmain_volume = 30\n";
+    let s = Saved::from_text(old);
+    assert_eq!((s.look, s.pinned, s.vol[0]), (Look::default(), true, 30));
+    assert!(s.look.groups.iter().all(|w| w.choice == Choice::Ready(0)) && s.look.glass == 0 && s.look.mix.is_none());
+}
+
+#[test]
+fn a_broken_value_of_the_look_resets_that_line_alone() {
+    let good = Saved { look: mixed_look(), ..Saved::default() }.to_text();
+    let fresh = Look::default();
+    // a later line of the same key wins, so each broken one is added at the end
+    for bad in ["41", "-1", "x", "", "2.5", "999"] {
+        let l = read_look(&format!("{good}look_glass = {bad}"));
+        assert_eq!((l.glass, l.groups), (0, mixed_look().groups), "{bad}");
+    }
+    for bad in ["ready:5", "ready:", "ready:-1", "ready", "Own", "purple", ""] {
+        let l = read_look(&format!("{good}look_time = {bad}"));
+        assert_eq!(l.groups[1], Wear { choice: fresh.groups[1].choice, ..mixed_look().groups[1] }, "{bad}");
+        assert_eq!((l.glass, l.groups[0]), (20, mixed_look().groups[0]), "{bad}");
+    }
+    // the card and the time have nothing to follow
+    for (i, name) in [(0, "panel"), (1, "time")] {
+        assert_eq!(read_look(&format!("{good}look_{name} = same")).groups[i].choice, fresh.groups[i].choice);
+    }
+    for bad in ["360,50", "10,101", "-1,5", "10", "10,20,30", "a,b", ""] {
+        let w = read_look(&format!("{good}look_presets_own = {bad}")).groups[3];
+        assert_eq!(w, Wear { choice: Choice::Same, hue: fresh.groups[3].hue, strength: fresh.groups[3].strength }, "{bad}");
+    }
+    let l = read_look(&format!("{good}look_unknown = own\nlook_unknown_own = 1,1\nlook_ = 3\nlook_mix_unknown = own"));
+    assert_eq!(l, mixed_look());
+}
+
+#[test]
+fn a_broken_or_pure_mixture_is_no_mixture() {
+    let worn = mixed_look();
+    let good = Saved { look: worn, ..Saved::default() }.to_text();
+    for bad in ["look_mix_labels = nothing", "look_mix_panel = same", "look_mix_hover_own = 400,1"] {
+        let l = read_look(&format!("{good}{bad}"));
+        assert_eq!((l.mix, l.groups, l.glass), (None, worn.groups, worn.glass), "{bad}");
+    }
+    let short: String = good.lines().filter(|l| !l.starts_with("look_mix_hover_own")).map(|l| format!("{l}\n")).collect();
+    assert_eq!(read_look(&short).mix, None);
+    let pure = Look { mix: Some(Look::default().groups), ..worn };
+    assert_eq!(read_look(&Saved { look: pure, ..Saved::default() }.to_text()).mix, None);
 }

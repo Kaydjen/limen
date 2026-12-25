@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use super::Shell;
 use crate::app::{InkTone, Line};
 use crate::backdrop::{self, Chooser};
+use crate::look::Palette;
 use crate::panel::Vis;
 use crate::platform::windows::{ReadResult, Rect as Px};
 use crate::view::Ink;
@@ -43,6 +44,10 @@ impl Ground {
 
     pub fn ink(&self, line: Line, t: InkTone) -> Ink {
         self.chooser.borrow_mut().ink(line as usize, t)
+    }
+
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.chooser.get_mut().set_palette(palette);
     }
 
     pub fn busy(&self) -> bool {

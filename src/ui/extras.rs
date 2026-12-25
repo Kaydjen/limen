@@ -49,7 +49,7 @@ pub fn tray_icon(size: u32) -> Pixmap {
     let gap = TAU * 0.16;
     if let Some(arc) = icons::arc(s / 2.0, s / 2.0, r, -FRAC_PI_2 + gap / 2.0, TAU - gap) {
         let stroke = Stroke { width, line_cap: LineCap::Round, ..Stroke::default() };
-        pm.stroke_path(&arc, &paint(INK_ON_DARK, 1.0), &stroke, Transform::identity(), None);
+        pm.stroke_path(&arc, &paint([255; 3], 1.0), &stroke, Transform::identity(), None);
     }
     pm
 }

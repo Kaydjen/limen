@@ -98,20 +98,6 @@ pub const REPEAT_FACTOR: f64 = 0.6;
 pub const SOUND_DEVICE: &str = "Voicemeeter VAIO3";
 
 pub const BLACK: Rgb = [0, 0, 0];
-pub const ACCENT: Rgb = [0xe5, 0x38, 0x3b];
-pub const ACCENT_LOW: Rgb = [0x9c, 0x2a, 0x2d];
-/// Brightness on Expanded = the order in which the eye should meet things; 1 is also the colour under the pointer.
-pub const P1: Rgb = [0xf4, 0xf4, 0xf4];
-pub const P2: Rgb = [0xcf, 0xcf, 0xcf];
-pub const P3: Rgb = [0xa8, 0xa8, 0xa8];
-pub const P4: Rgb = [0x8a, 0x8a, 0x8a];
-pub const P5: Rgb = [0x74, 0x74, 0x74];
-pub const P6: Rgb = [0x58, 0x58, 0x58];
-pub const INK_ON_DARK: Rgb = [0xff, 0xff, 0xff];
-pub const DIM_ON_DARK: Rgb = [0xa6, 0xa6, 0xa6];
-pub const INK_ON_LIGHT: Rgb = [0, 0, 0];
-pub const DIM_ON_LIGHT: Rgb = [0x66, 0x66, 0x66];
-
 /// A background pixel is bad when its contrast to the digits is below this.
 pub const MIN_CONTRAST: f32 = 3.0;
 /// The background is mixed when more than this share of it is bad.

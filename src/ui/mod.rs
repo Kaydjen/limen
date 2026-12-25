@@ -3,6 +3,7 @@
 mod blur;
 mod expanded;
 mod extras;
+mod halo;
 mod icons;
 mod label;
 pub(crate) mod layout;
@@ -16,6 +17,8 @@ use tiny_skia::Pixmap;
 
 use text::Fonts;
 
+use crate::look::Palette;
+
 pub use ab_glyph::InvalidFont;
 pub use extras::{SHADOW_MARGIN, shadow, tray_icon};
 pub use label::TIP_MARGIN;
@@ -27,10 +30,14 @@ pub const PREVIEW_MARGIN: f32 = 28.0;
 
 pub struct Renderer {
     fonts: Fonts,
+    /// The colours of everything that is drawn.
+    palette: Palette,
+    /// Texts that wait for the glow under them; `None` = it is off and they are drawn at once.
+    waiting: Option<Vec<halo::Job>>,
     /// The empty Expanded card, for one pixmap size and scale.
     card: Option<((u32, u32, u32), Pixmap)>,
-    /// Scratch picture of one reel.
-    layer: Option<Pixmap>,
+    /// Scratch pictures of the reels; more than one only while they wait for the glow.
+    layers: Vec<Pixmap>,
     /// The blurred shadow of the window of a preset, for one pixmap size and scale.
     pop_shadow: Option<((u32, u32, u32), Pixmap)>,
     /// The blurred shadow of one round button, for one scale.
@@ -40,14 +47,31 @@ pub struct Renderer {
 impl Renderer {
     /// Takes the font files as they are: weight 600 and weight 400.
     pub fn new(semibold: Vec<u8>, regular: Vec<u8>) -> Result<Renderer, InvalidFont> {
-        Ok(Renderer { fonts: Fonts::new(semibold, regular)?, card: None, layer: None, pop_shadow: None, round_shadow: None })
+        Ok(Renderer {
+            fonts: Fonts::new(semibold, regular)?,
+            palette: Palette::default(),
+            waiting: None,
+            card: None,
+            layers: Vec::new(),
+            pop_shadow: None,
+            round_shadow: None,
+        })
+    }
+
+    /// The colours that everything is drawn in from now on. The kept pictures that have them are made again.
+    pub fn set_palette(&mut self, palette: Palette) {
+        if palette != self.palette {
+            self.palette = palette;
+            self.card = None;
+            self.pop_shadow = None;
+        }
     }
 
     /// Frees what drawing has kept: glyph masks and pictures. Everything is made again when needed.
     pub fn clear_cache(&mut self) {
         self.fonts.clear();
         self.card = None;
-        self.layer = None;
+        self.layers = Vec::new();
         self.pop_shadow = None;
         self.round_shadow = None;
     }
@@ -79,7 +103,7 @@ mod tests {
     #[test]
     fn preview_has_no_fully_clear_pixel_inside_the_card() {
         let Some(mut r) = renderer() else { return };
-        let ink = Ink { rgb: INK_ON_DARK, halo: false };
+        let ink = Ink { rgb: [255; 3], halo: false, on_light: false };
         let p = Preview { big: "12:34".into(), big_ink: ink, sub: None };
         let m = PREVIEW_MARGIN;
         let mut pm = Pixmap::new(((PREVIEW_W + 2.0 * m) * 2.0) as u32, ((PREVIEW_H1 + 2.0 * m) * 2.0) as u32).unwrap();

@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use crate::consts::*;
+use crate::look::Palette;
 use crate::app::InkTone;
 use crate::view::Ink;
 
@@ -86,6 +87,7 @@ pub struct Chooser {
     light: bool,
     halo: [bool; LINES],
     lums: Vec<f32>,
+    palette: Palette,
 }
 
 impl Default for Chooser {
@@ -97,7 +99,12 @@ impl Default for Chooser {
 impl Chooser {
     /// Before the first reading: white digits with the halo.
     pub fn new() -> Self {
-        Chooser { light: false, halo: [true; LINES], lums: Vec::new() }
+        Chooser { light: false, halo: [true; LINES], lums: Vec::new(), palette: Palette::default() }
+    }
+
+    /// The colours the inks are taken from.
+    pub fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
     }
 
     pub fn is_light(&self) -> bool {
@@ -118,9 +125,10 @@ impl Chooser {
 
     pub fn ink(&mut self, line: usize, tone: InkTone) -> Ink {
         let line = line.min(LINES - 1);
-        let rgb = tone_rgb(self.light, tone);
+        let rgb = tone_rgb(&self.palette, self.light, tone);
+        let on_dark = tone_rgb(&self.palette, false, tone);
         if self.lums.is_empty() {
-            return Ink { rgb: tone_rgb(false, tone), halo: self.halo[line] };
+            return Ink { rgb: on_dark, halo: self.halo[line], on_light: false };
         }
         let l = lum_rgb(rgb);
         let bad = self.lums.iter().filter(|&&v| contrast(v, l) < MIN_CONTRAST).count() as f32
@@ -128,16 +136,16 @@ impl Chooser {
         let keep = if self.halo[line] { -MIXED_KEEP } else { MIXED_KEEP };
         let halo = bad > MIXED_SHARE + keep;
         self.halo[line] = halo;
-        Ink { rgb: if halo { tone_rgb(false, tone) } else { rgb }, halo }
+        if halo { Ink { rgb: on_dark, halo, on_light: false } } else { Ink { rgb, halo, on_light: self.light } }
     }
 }
 
-fn tone_rgb(light: bool, tone: InkTone) -> Rgb {
-    let (ink, dim) = if light { (INK_ON_LIGHT, DIM_ON_LIGHT) } else { (INK_ON_DARK, DIM_ON_DARK) };
+fn tone_rgb(palette: &Palette, light: bool, tone: InkTone) -> Rgb {
+    let of = if light { palette.on_light } else { palette.on_dark };
     match tone {
-        InkTone::Normal => ink,
-        InkTone::Paused => dim,
-        InkTone::Finished => ACCENT,
+        InkTone::Normal => of.ink,
+        InkTone::Paused => of.dim,
+        InkTone::Finished => palette.done_small,
     }
 }
 
@@ -152,6 +160,14 @@ mod tests {
             self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             ((self.0 >> 40) as f32) / (1u64 << 24) as f32
         }
+    }
+
+    fn ink(rgb: Rgb, halo: bool, on_light: bool) -> Ink {
+        Ink { rgb, halo, on_light }
+    }
+
+    fn colours() -> Palette {
+        Palette::default()
     }
 
     fn pack(r: u8, g: u8, b: u8) -> u32 {
@@ -169,19 +185,19 @@ mod tests {
     #[test]
     fn first_choice_is_white_with_halo() {
         let mut c = Chooser::new();
-        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_DARK, halo: true });
-        assert_eq!(c.ink(1, InkTone::Paused), Ink { rgb: DIM_ON_DARK, halo: true });
+        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_dark.ink, true, false));
+        assert_eq!(c.ink(1, InkTone::Paused), ink(colours().on_dark.dim, true, false));
     }
 
     #[test]
     fn flat_backgrounds() {
         let mut c = Chooser::new();
         c.update(&[0.006]);
-        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_DARK, halo: false });
+        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_dark.ink, false, false));
         c.update(&[0.85]);
-        assert_eq!(c.ink(0, InkTone::Normal), Ink { rgb: INK_ON_LIGHT, halo: false });
-        assert_eq!(c.ink(0, InkTone::Paused), Ink { rgb: DIM_ON_LIGHT, halo: false });
-        assert_eq!(c.ink(0, InkTone::Finished), Ink { rgb: ACCENT, halo: false });
+        assert_eq!(c.ink(0, InkTone::Normal), ink(colours().on_light.ink, false, true));
+        assert_eq!(c.ink(0, InkTone::Paused), ink(colours().on_light.dim, false, true));
+        assert_eq!(c.ink(0, InkTone::Finished), ink(colours().done_small, false, true));
     }
 
     #[test]
@@ -191,7 +207,7 @@ mod tests {
         c.update(&lums);
         let ink = c.ink(0, InkTone::Normal);
         assert!(ink.halo);
-        assert_eq!(ink.rgb, INK_ON_DARK);
+        assert_eq!(ink.rgb, colours().on_dark.ink);
     }
 
     #[test]

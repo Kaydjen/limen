@@ -92,6 +92,8 @@ impl Hit {
 pub struct Ink {
     pub rgb: Rgb,
     pub halo: bool,
+    /// Chosen for a light background.
+    pub on_light: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

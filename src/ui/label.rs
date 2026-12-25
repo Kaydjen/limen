@@ -1,4 +1,4 @@
-//! The picture of a hint: one or two lines on a small dark label with its shadow.
+//! The picture of a hint: one or two lines on a small label with its shadow.
 
 use tiny_skia::{Pixmap, PixmapPaint, Transform};
 
@@ -6,11 +6,9 @@ use super::Renderer;
 use super::extras::drop_shadow;
 use super::shapes::{Rect, fill_rrect};
 use super::text::Weight;
-use crate::consts::*;
 
 /// Room (logical px) around the label in its picture, for the shadow. Whole device px at the usual scales.
 pub const TIP_MARGIN: f32 = 20.0;
-const BG: Rgb = [0x1a, 0x1a, 0x1a];
 const PAD_X: f32 = 9.0;
 const PAD_Y: f32 = 3.0;
 const RADIUS_TIP: f32 = 7.0;
@@ -44,11 +42,12 @@ impl Renderer {
         let mut pm = Pixmap::new(size(w), size(h)).expect("the label has a size");
         let shadow = drop_shadow((pm.width(), pm.height()), r, RADIUS_TIP, SHADOW_DY, SHADOW_SIGMA, SHADOW_ALPHA, scale);
         pm.draw_pixmap(0, 0, shadow.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        fill_rrect(&mut pm, r, RADIUS_TIP, BG, 1.0, scale);
+        let p = self.palette;
+        fill_rrect(&mut pm, r, RADIUS_TIP, p.tip, 1.0, scale);
         let top = r.y + PAD_Y;
-        self.text(&mut pm, Weight::Regular, main, MAIN_EM, (r.cx(), top + MAIN_LINE / 2.0), P1, 1.0, scale);
+        self.text(&mut pm, Weight::Regular, main, MAIN_EM, (r.cx(), top + MAIN_LINE / 2.0), p.ui, 1.0, scale);
         if let Some(more) = more {
-            self.text(&mut pm, Weight::Regular, more, MORE_EM, (r.cx(), top + MAIN_LINE + (MORE_LINE / 2.0).ceil()), P3, 1.0, scale);
+            self.text(&mut pm, Weight::Regular, more, MORE_EM, (r.cx(), top + MAIN_LINE + (MORE_LINE / 2.0).ceil()), p.steps[2], 1.0, scale);
         }
         pm
     }

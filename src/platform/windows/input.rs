@@ -218,7 +218,8 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_DPICHANGED => Some(Event::DpiChanged { win, dpi: (wp & 0xFFFF) as u32 }),
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
         WM_TIMECHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::TimeChanged),
-        WM_SETTINGCHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::SettingChanged),
+        // the second one tells of a changed accent colour
+        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED if has_flag(hwnd, FLAG_HUB) => Some(Event::SettingChanged),
         WM_TIMER => Some(Event::Timer(wp)),
         WM_HOTKEY if wp as i32 == HOTKEY_ID => Some(Event::HotKey),
         WM_SCREEN => Some(Event::ScreenRead),

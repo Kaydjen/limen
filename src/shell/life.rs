@@ -52,8 +52,13 @@ impl Shell {
         let first_run = saved.is_none();
         let saved = saved.unwrap_or_else(|| first_start(geo.scale));
         let app = App::new(saved, now, wall);
+        let windows_colour = system::accent_colour();
+        let palette = app.look().palette(windows_colour);
         let mut cards = Cards::new(geo);
         cards.set_edge(app.place().edge);
+        cards.set_palette(palette);
+        let mut ground = Ground::new();
+        ground.set_palette(palette);
         let tray = Tray::new(&hub, &unpremultiply(ui::tray_icon(TRAY_ICON_PX).data()), TRAY_ICON_PX as i32, TRAY_ICON_PX as i32);
         Some(Shell {
             reader: ScreenReader::new(&hub),
@@ -66,7 +71,8 @@ impl Shell {
             app,
             cards,
             mouse: Mouse::default(),
-            ground: Ground::new(),
+            ground,
+            windows_colour,
             gate: GameGate::default(),
             monitor: mon.name,
             state_path: path,
@@ -144,6 +150,22 @@ impl Shell {
         if h12 != self.h12 {
             self.h12 = h12;
             self.feed(Event::TimeFormat { h12 }, now);
+        }
+    }
+
+    /// The accent colour of Windows may be another one: what wears it is drawn again.
+    pub(super) fn read_accent_colour(&mut self, now: i64) {
+        let colour = system::accent_colour();
+        if colour == self.windows_colour {
+            return;
+        }
+        self.windows_colour = colour;
+        let palette = self.app.look().palette(colour);
+        self.cards.set_palette(palette);
+        self.ground.set_palette(palette);
+        self.tip = None;
+        if !self.game() {
+            self.redraw(now, false);
         }
     }
 

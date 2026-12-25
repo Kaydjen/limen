@@ -117,8 +117,9 @@ impl Renderer {
         let mut layer = Pixmap::new(size, size).expect("a button has a size");
         // the centre inside the layer, logical px
         let (cx, cy) = (x - left / s, y - top / s);
+        let p = self.palette;
         if let Some(circle) = PathBuilder::from_circle(cx, cy, r) {
-            layer.fill_path(&circle, &paint(BLACK, 1.0), FillRule::Winding, Transform::from_scale(s, s), None);
+            layer.fill_path(&circle, &paint(p.ground, 1.0), FillRule::Winding, Transform::from_scale(s, s), None);
         }
         let sound = &v.sound;
         let (icon, lit) = match b {
@@ -130,7 +131,13 @@ impl Renderer {
             Round::Mode => (sound.nonstop.then_some(Icon::Infinity), sound.nonstop),
             Round::Test => (Some(if sound.testing { Icon::Stop } else { Icon::Note }), sound.testing),
         };
-        let ink = if lit || v.hover == Some(b) { P1 } else { P3 };
+        let ink = if v.hover == Some(b) {
+            p.hover
+        } else if lit {
+            p.labels.sign_on
+        } else {
+            p.labels.sign
+        };
         match icon {
             Some(icon) => {
                 let side = ICON * k;
@@ -139,7 +146,10 @@ impl Renderer {
             None => {
                 // letters stand on whole logical px of the card, also in a button that does not
                 let at = (cx, cy - (y - y.floor()));
+                self.waiting = (p.glass > 0).then(Vec::new);
                 self.text(&mut layer, Weight::Regular, "1\u{d7}", TEXT_EM * k, at, ink, 1.0, s);
+                self.flush(s, &mut layer);
+                self.waiting = None;
             }
         }
         let fade = PixmapPaint { opacity: alpha, ..PixmapPaint::default() };

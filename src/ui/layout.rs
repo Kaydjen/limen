@@ -358,14 +358,14 @@ mod tests {
         assert_eq!(hit_expanded(&running(), 214.0, 282.0), None);
         assert_eq!(hit_expanded(&running(), -3.0, 100.0), None);
         assert_eq!(hit_expanded(&running(), 108.0, 290.0), None);
-        let p = Preview { big: "1:00".into(), big_ink: Ink { rgb: INK_ON_DARK, halo: false }, sub: None };
+        let p = Preview { big: "1:00".into(), big_ink: Ink { rgb: [255; 3], halo: false, on_light: false }, sub: None };
         assert_eq!(hit_preview(&p, 0.5, 0.5), None);
         assert_eq!(hit_preview(&p, 70.0, 22.0), Some(Hit::Big));
     }
 
     #[test]
     fn preview_second_line_is_its_own_target() {
-        let ink = Ink { rgb: INK_ON_DARK, halo: false };
+        let ink = Ink { rgb: [255; 3], halo: false, on_light: false };
         let p = Preview { big: "3:07".into(), big_ink: ink, sub: Some(("12:34".into(), ink)) };
         assert_eq!(hit_preview(&p, 70.0, 20.0), Some(Hit::Big));
         assert_eq!(hit_preview(&p, 70.0, 55.0), Some(Hit::Sub));

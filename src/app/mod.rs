@@ -13,6 +13,7 @@ mod tip;
 use crate::consts::*;
 use crate::core::{self, Countdown, Id, Kind, Msg, Repeat, State};
 use crate::geometry::{self, Place, Rect, Screen, Size};
+use crate::look::Look;
 use crate::panel::{Ctx, PanelSM};
 use crate::picker::{self, Key, Out, Picker};
 use crate::ui;
@@ -158,6 +159,7 @@ pub struct App {
     guard_until: i64,
     rounds: RoundsState,
     presets: Presets,
+    look: Look,
     tip: TipTimer,
     dots: Dots,
     /// The wheel over the volume.
@@ -267,6 +269,7 @@ impl App {
             guard_until: 0,
             rounds: RoundsState::default(),
             presets: Presets::new(saved.presets),
+            look: saved.look,
             tip: TipTimer::default(),
             dots: Dots::default(),
             level_turn: Notch::default(),
@@ -295,6 +298,11 @@ impl App {
         }
     }
 
+    /// What the panel's colours are chosen to be.
+    pub fn look(&self) -> &Look {
+        &self.look
+    }
+
     pub fn saved(&self, now: i64, wall_ms: i64) -> Saved {
         let cd = |i: usize| save_countdown(&self.core.cd[i], now, wall_ms);
         Saved {
@@ -307,6 +315,7 @@ impl App {
             nonstop: self.core.nonstop,
             games_once: self.core.games_once,
             presets: self.presets.kept(),
+            look: self.look,
         }
     }
 

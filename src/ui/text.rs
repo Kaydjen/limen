@@ -21,11 +21,11 @@ pub enum Weight {
 }
 
 pub struct Glyph {
-    left: i32,
-    top: i32,
-    w: usize,
-    h: usize,
-    cover: Vec<u8>,
+    pub left: i32,
+    pub top: i32,
+    pub w: usize,
+    pub h: usize,
+    pub cover: Vec<u8>,
 }
 
 struct Face {

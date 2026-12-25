@@ -7,6 +7,7 @@ use super::scale::scale_into;
 use crate::app::Card;
 use crate::consts::*;
 use crate::geometry::{self, Edge, Rect, Screen};
+use crate::look::Palette;
 use crate::platform::windows::{Layer, Monitor, WinId, system};
 use crate::ui::{self, PREVIEW_MARGIN, Renderer, SHADOW_MARGIN, TIP_MARGIN};
 use crate::view::{self, Hit};
@@ -276,6 +277,8 @@ pub struct Cards {
     geo: Geo,
     edge: Edge,
     renderer: Option<Renderer>,
+    /// Kept for a renderer that is made later.
+    palette: Palette,
     slots: [Slot; WINDOWS],
     out_of_order: bool,
     scratch: Vec<u8>,
@@ -300,7 +303,7 @@ fn load_renderer() -> Option<Renderer> {
 
 fn mask_view(v: &view::Preview) -> view::Preview {
     let eights = |s: &str| s.chars().map(|c| if c.is_ascii_digit() { '8' } else { c }).collect();
-    let ink = view::Ink { halo: true, ..v.big_ink };
+    let ink = view::Ink { halo: true, on_light: false, ..v.big_ink };
     view::Preview { big: eights(&v.big), big_ink: ink, sub: v.sub.as_ref().map(|(s, _)| (eights(s), ink)) }
 }
 
@@ -311,6 +314,7 @@ impl Cards {
             geo,
             edge: Edge::Bottom,
             renderer: None,
+            palette: Palette::default(),
             slots: windows(),
             out_of_order: false,
             scratch: Vec::new(),
@@ -340,6 +344,23 @@ impl Cards {
         for s in &mut self.slots {
             s.forget();
         }
+        // a hint is not drawn again: it goes
+        self.slots[TIP].free();
+        self.seen_tip = None;
+    }
+
+    /// Other colours: every picture is drawn again by the next update; what is on the screen stays until then.
+    pub fn set_palette(&mut self, palette: Palette) {
+        if palette == self.palette {
+            return;
+        }
+        self.palette = palette;
+        if let Some(r) = &mut self.renderer {
+            r.set_palette(palette);
+        }
+        self.seen_preview = None;
+        self.seen_expanded = None;
+        self.seen_rounds = None;
         // a hint is not drawn again: it goes
         self.slots[TIP].free();
         self.seen_tip = None;
@@ -421,6 +442,9 @@ impl Cards {
     fn renderer(&mut self) -> Option<&mut Renderer> {
         if self.renderer.is_none() {
             self.renderer = load_renderer();
+            if let Some(r) = &mut self.renderer {
+                r.set_palette(self.palette);
+            }
         }
         self.renderer.as_mut()
     }
@@ -740,7 +764,7 @@ mod tests {
 
     #[test]
     fn the_mask_is_the_same_for_every_second_and_ink() {
-        let ink = |rgb, halo| view::Ink { rgb, halo };
+        let ink = |rgb, halo| view::Ink { rgb, halo, on_light: false };
         let v = |big: &str, i| view::Preview { big: big.into(), big_ink: i, sub: None };
         let a = mask_view(&v("4:59", ink([255; 3], false)));
         let b = mask_view(&v("4:17", ink([255; 3], true)));
