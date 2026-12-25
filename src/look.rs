@@ -217,9 +217,7 @@ pub struct Palette {
     pub ground: Rgb,
     /// See-through of the card, percent.
     pub glass: u8,
-    /// A light card: what is laid over it is black, not white.
-    pub light: bool,
-    /// Laid thinly over the card for tracks and buttons.
+    /// Laid thinly over the card for tracks and buttons: white, on a light card black.
     pub over: Rgb,
     /// The window of a preset.
     pub pop: Rgb,
@@ -259,6 +257,56 @@ impl Palette {
     /// How strong the glow under the texts is, 0..=1.
     pub fn glow(&self) -> f32 {
         f32::from(self.glass) / f32::from(MAX_GLASS)
+    }
+
+    /// The colour of that glow: the opposite of what is laid over the card.
+    pub fn glow_rgb(&self) -> Rgb {
+        self.over.map(|v| 255 - v)
+    }
+
+    /// The colours on the way from these to `to`, `t` 0..=1.
+    pub fn mix(&self, to: &Palette, t: f32) -> Palette {
+        let part = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+        let mix = |a: Rgb, b: Rgb| -> Rgb { std::array::from_fn(|i| part(a[i], b[i])) };
+        let tone = |a: Tone, b: Tone| Tone { ink: mix(a.ink, b.ink), dim: mix(a.dim, b.dim) };
+        let (c, d) = (&self.controls, &to.controls);
+        let (l, m) = (&self.labels, &to.labels);
+        Palette {
+            ground: mix(self.ground, to.ground),
+            glass: part(self.glass, to.glass),
+            over: mix(self.over, to.over),
+            pop: mix(self.pop, to.pop),
+            tip: mix(self.tip, to.tip),
+            ui: mix(self.ui, to.ui),
+            ui_hover: mix(self.ui_hover, to.ui_hover),
+            steps: std::array::from_fn(|i| mix(self.steps[i], to.steps[i])),
+            hover: mix(self.hover, to.hover),
+            arc: mix(self.arc, to.arc),
+            done: mix(self.done, to.done),
+            done_low: mix(self.done_low, to.done_low),
+            done_small: mix(self.done_small, to.done_small),
+            presets: Presets { ink: mix(self.presets.ink, to.presets.ink), low: mix(self.presets.low, to.presets.low) },
+            controls: Controls {
+                start: mix(c.start, d.start),
+                nothing: mix(c.nothing, d.nothing),
+                pause: mix(c.pause, d.pause),
+                resume: mix(c.resume, d.resume),
+                stop: mix(c.stop, d.stop),
+            },
+            labels: Labels {
+                caption: mix(l.caption, m.caption),
+                time: mix(l.time, m.time),
+                muted: mix(l.muted, m.muted),
+                pin: mix(l.pin, m.pin),
+                dot_on: mix(l.dot_on, m.dot_on),
+                dot: mix(l.dot, m.dot),
+                dot_busy: mix(l.dot_busy, m.dot_busy),
+                sign: mix(l.sign, m.sign),
+                sign_on: mix(l.sign_on, m.sign_on),
+            },
+            on_dark: tone(self.on_dark, to.on_dark),
+            on_light: tone(self.on_light, to.on_light),
+        }
     }
 }
 
@@ -655,7 +703,6 @@ pub fn paint(picked: &Picked, glass: u8) -> Palette {
     Palette {
         ground: bytes(solid),
         glass,
-        light: day,
         over: if day { [0; 3] } else { [255; 3] },
         pop: bytes(towards(solid, 18.0 / 255.0)),
         tip: if day { bytes(towards(solid, 0.07)) } else { rgb(0x1a1a1a) },
@@ -723,7 +770,7 @@ mod tests {
     #[test]
     fn a_white_card_turns_the_steps_round_and_a_red_time_ends_in_black_on_it() {
         let p = paint(&Picked::plain(rgb(0xffffff), rgb(0x333333)), 0);
-        assert!(p.light);
+        assert_eq!((p.over, p.glow_rgb()), ([0; 3], [255; 3]));
         assert_eq!(p.over, rgb(0));
         // weaker steps are lighter on white
         assert!(p.steps[5][0] > p.steps[2][0]);

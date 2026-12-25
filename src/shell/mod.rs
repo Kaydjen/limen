@@ -4,6 +4,7 @@
 mod anim;
 mod cards;
 mod effects;
+mod fade;
 mod front;
 mod ground;
 mod keys;
@@ -27,6 +28,7 @@ use crate::platform::windows::{
 };
 use cards::Cards;
 use effects::Held;
+use fade::Fade;
 use ground::Ground;
 use mouse::Mouse;
 use pointer::Watch;
@@ -47,6 +49,8 @@ pub struct Shell {
     cards: Cards,
     mouse: Mouse,
     ground: Ground,
+    /// The colours on the screen, on their way to the chosen ones.
+    fade: Fade,
     popups: Popups,
     /// The accent colour of Windows, where there is one.
     windows_colour: Option<Rgb>,
@@ -215,6 +219,11 @@ impl Shell {
         } else {
             self.last_frame = None;
         }
+        if self.fade.step(self.cards.visible(), self.popups.line_held(), now) {
+            self.wear_colours();
+            self.redraw_due = true;
+            self.popups.due = true;
+        }
         if std::mem::take(&mut self.redraw_due) && !self.game() && self.held.is_none() {
             self.redraw(now, false);
         }
@@ -222,7 +231,7 @@ impl Shell {
         self.cards.tick(now);
         self.raise_pending |= self.cards.take_out_of_order();
         // not in a motion: it would lose a frame, and what comes on the screen lands on top anyway
-        if self.raise_pending && self.cards.visible() && !self.cards.animating() && !self.popups.line_held() {
+        if self.raise_pending && self.cards.visible() && !self.cards.animating() && !self.fade.running() && !self.popups.line_held() {
             self.cards.raise();
             (self.raise_pending, self.last_raise) = (false, now);
         }
@@ -257,7 +266,7 @@ impl Shell {
     }
 
     fn frame_mode(&self) -> bool {
-        !self.game() && (self.cards.animating() || self.app.animating())
+        !self.game() && (self.cards.animating() || self.app.animating() || self.fade.running())
     }
 
     /// The earliest moment something is due, if anything is.

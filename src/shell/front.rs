@@ -58,7 +58,8 @@ impl Shell {
         self.cards.destroy();
         self.tip = None;
         self.cards = Cards::new(self.cards.geo());
-        self.cards.set_palette(self.app.look().palette(self.windows_colour));
+        self.fade.finish();
+        self.wear_colours();
         self.popups = Default::default();
         // the menu and the settings do not come back after the game
         self.feed(Event::Suspend, now_ms());

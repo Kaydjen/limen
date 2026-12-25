@@ -46,8 +46,8 @@ impl Ground {
         self.chooser.borrow_mut().ink(line as usize, t)
     }
 
-    pub fn set_palette(&mut self, palette: Palette) {
-        self.chooser.get_mut().set_palette(palette);
+    pub fn set_palette(&mut self, palette: Palette, shown: Palette) {
+        self.chooser.get_mut().set_palette(palette, shown);
     }
 
     pub fn busy(&self) -> bool {
@@ -200,7 +200,7 @@ impl Shell {
             && !self.suspended();
         if !ok {
             self.ground.cancel();
-        } else if self.cards.animating() || self.cards.dragging() || self.mouse.is_down() || !self.request_ground() {
+        } else if self.cards.animating() || self.fade.running() || self.cards.dragging() || self.mouse.is_down() || !self.request_ground() {
             self.ground.retry_later(now);
         }
     }

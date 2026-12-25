@@ -87,7 +87,9 @@ pub struct Chooser {
     light: bool,
     halo: [bool; LINES],
     lums: Vec<f32>,
+    /// The colours that decide about the halo, and those on the screen, which may still be on their way there.
     palette: Palette,
+    shown: Palette,
 }
 
 impl Default for Chooser {
@@ -99,12 +101,12 @@ impl Default for Chooser {
 impl Chooser {
     /// Before the first reading: white digits with the halo.
     pub fn new() -> Self {
-        Chooser { light: false, halo: [true; LINES], lums: Vec::new(), palette: Palette::default() }
+        Chooser { light: false, halo: [true; LINES], lums: Vec::new(), palette: Palette::default(), shown: Palette::default() }
     }
 
     /// The colours the inks are taken from.
-    pub fn set_palette(&mut self, palette: Palette) {
-        self.palette = palette;
+    pub fn set_palette(&mut self, palette: Palette, shown: Palette) {
+        (self.palette, self.shown) = (palette, shown);
     }
 
     pub fn is_light(&self) -> bool {
@@ -126,7 +128,7 @@ impl Chooser {
     pub fn ink(&mut self, line: usize, tone: InkTone) -> Ink {
         let line = line.min(LINES - 1);
         let rgb = tone_rgb(&self.palette, self.light, tone);
-        let on_dark = tone_rgb(&self.palette, false, tone);
+        let on_dark = tone_rgb(&self.shown, false, tone);
         if self.lums.is_empty() {
             return Ink { rgb: on_dark, halo: self.halo[line], on_light: false };
         }
@@ -136,7 +138,11 @@ impl Chooser {
         let keep = if self.halo[line] { -MIXED_KEEP } else { MIXED_KEEP };
         let halo = bad > MIXED_SHARE + keep;
         self.halo[line] = halo;
-        if halo { Ink { rgb: on_dark, halo, on_light: false } } else { Ink { rgb, halo, on_light: self.light } }
+        if halo {
+            Ink { rgb: on_dark, halo, on_light: false }
+        } else {
+            Ink { rgb: tone_rgb(&self.shown, self.light, tone), halo, on_light: self.light }
+        }
     }
 }
 

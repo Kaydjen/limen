@@ -7,7 +7,6 @@ use super::mouse::{Mouse, changed};
 use super::{Shell, now_ms};
 use crate::app::{Event, Spot};
 use crate::geometry::Rect;
-use crate::look::Palette;
 use crate::platform::windows::input::Event as Input;
 use crate::platform::windows::screen::{self, Rect as ScreenRect};
 use crate::platform::windows::{Rect as Px, WinId, pointer};
@@ -87,9 +86,8 @@ impl Shell {
     }
 
     fn sync_sample(&mut self, now: i64) {
-        let palette: Palette = self.app.look().palette(self.windows_colour);
         let s = self.popups.sample.get_or_insert_with(|| SampleRead { ground: Ground::new(), place: None, due: None, read: false });
-        s.ground.set_palette(palette);
+        s.ground.set_palette(self.fade.target(), self.fade.shown());
         let ground = &s.ground;
         let Some(view) = self.app.sample(now, &|line, tone| ground.ink(line, tone)) else { return };
         let place = Some((view.rect, self.cards.geo()));

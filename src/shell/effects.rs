@@ -77,9 +77,8 @@ impl Shell {
         self.cards.set_edge(self.app.place().edge);
         if batch.recolour {
             let palette = self.app.look().palette(self.windows_colour);
-            self.cards.set_palette(palette);
-            self.ground.set_palette(palette);
-            self.tip = None;
+            self.fade.set(palette, self.cards.visible(), self.popups.line_held(), now);
+            self.wear_colours();
         }
         // the card and the menu follow once a frame, whatever becomes of the panel
         self.popups.due |= batch.redraw || batch.recolour || batch.hide;
@@ -104,6 +103,13 @@ impl Shell {
         if let Some(of) = batch.take_keys.filter(|_| self.held.is_none()) {
             self.take_keyboard(of, now);
         }
+    }
+
+    /// Everything is drawn in the colours of this moment from now on.
+    pub(super) fn wear_colours(&mut self) {
+        self.cards.set_palette(self.fade.shown());
+        self.ground.set_palette(self.fade.target(), self.fade.shown());
+        self.tip = None;
     }
 
     fn show(&mut self, card: Card, from_edge: bool, now: i64, may_hold: bool) {

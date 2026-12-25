@@ -142,8 +142,7 @@ impl Renderer {
         if let Some(jobs) = &mut self.waiting {
             let jobs = std::mem::take(jobs);
             // a white glow under the dark texts of a light card
-            let rgb = if self.palette.light { [255; 3] } else { [0; 3] };
-            halo::flush(pm, &mut self.fonts, jobs, Glow { rgb, strength: self.palette.glow() }, s, &mut self.layers);
+            halo::flush(pm, &mut self.fonts, jobs, Glow { rgb: self.palette.glow_rgb(), strength: self.palette.glow() }, s, &mut self.layers);
         }
     }
 
