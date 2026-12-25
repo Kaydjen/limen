@@ -27,13 +27,18 @@ struct Down {
 #[derive(Default)]
 pub struct Mouse {
     down: Option<Down>,
-    /// What the right button went down on.
-    right: Option<Hit>,
+    /// What the right button went down on, and in which card.
+    right: Option<(Card, Hit)>,
 }
 
 /// Preview, the empty space of Expanded and the ring move the panel; everything else is a button.
 fn grabs_panel(card: Card, hit: Hit) -> bool {
     card == Card::Preview || hit == Hit::Body || hit.is_ring()
+}
+
+/// What is under a still pointer, if it is news to the app: `said` is what it knows.
+pub fn changed<T: PartialEq>(under: Option<T>, said: Option<T>) -> Option<Option<T>> {
+    (under != said).then_some(under)
 }
 
 /// The ring is one thing, whatever part of it is under the pointer.
@@ -128,15 +133,21 @@ impl Mouse {
         if self.down.is_some() {
             return false;
         }
-        self.right = hit.filter(|_| card == Card::Expanded);
+        self.right = hit.map(|h| (card, h));
         self.right.is_some()
     }
 
     /// `hit` is what is under the pointer now. `None` when no right press is being waited for,
     /// else what was clicked, if the button came up over what it went down on.
     pub fn right_release(&mut self, hit: Option<Hit>) -> Option<Option<Hit>> {
-        let pressed = self.right.take()?;
-        Some(hit.filter(|h| same(*h, pressed)).map(|_| pressed))
+        let (card, pressed) = self.right.take()?;
+        // Preview as a whole is one thing: its menu is asked for anywhere on it
+        Some(hit.filter(|h| card == Card::Preview || same(*h, pressed)).map(|_| pressed))
+    }
+
+    /// The card the right button went down in.
+    pub fn right_card(&self) -> Option<Card> {
+        self.right.map(|(card, _)| card)
     }
 
     pub fn right_is_down(&self) -> bool {
@@ -283,8 +294,36 @@ mod tests {
     }
 
     #[test]
-    fn the_right_button_does_nothing_on_preview_or_while_the_left_one_is_held() {
+    fn the_right_button_works_on_the_small_panel_wherever_it_is_pressed() {
         let mut m = Mouse::default();
+        assert!(m.right_press(Card::Preview, Some(Hit::Big)));
+        assert_eq!(m.right_card(), Some(Card::Preview));
+        assert_eq!(m.right_release(Some(Hit::Sub)), Some(Some(Hit::Big)));
+        assert!(m.right_press(Card::Preview, Some(Hit::Big)));
+        assert_eq!(m.right_release(None), Some(None), "let go beside it");
+    }
+
+    #[test]
+    fn a_left_drag_never_asks_for_a_menu() {
+        let mut m = Mouse::default();
+        m.press(Card::Preview, Some(Hit::Big), (0, 0));
+        m.moved((400, 0), 1.0);
+        assert!(!m.right_is_down());
+        assert_eq!(m.right_release(Some(Hit::Big)), None);
+    }
+
+    #[test]
+    fn a_look_up_again_under_a_still_pointer_sends_only_changes() {
+        assert_eq!(changed(Some(1), Some(1)), None);
+        assert_eq!(changed::<u8>(None, None), None);
+        assert_eq!(changed(Some(2), Some(1)), Some(Some(2)));
+        assert_eq!(changed(None, Some(1)), Some(None));
+    }
+
+    #[test]
+    fn the_right_button_does_nothing_while_the_left_one_is_held() {
+        let mut m = Mouse::default();
+        m.press(Card::Preview, Some(Hit::Big), (0, 0));
         assert!(!m.right_press(Card::Preview, Some(Hit::Big)));
         assert_eq!(m.right_release(Some(Hit::Big)), None);
         m.press(Card::Expanded, Some(Hit::Start), (0, 0));

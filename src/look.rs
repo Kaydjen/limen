@@ -53,6 +53,12 @@ const OWN: [(u16, u8); GROUPS] = [(210, 60), (190, 60), (140, 70), (330, 70), (3
 /// A card of one's own colour: always this dark, with this saturation at full strength.
 const OWN_LIGHT: f64 = 0.1;
 const OWN_SAT: f64 = 0.6;
+/// The lines that choose a colour: all hues on the first, and how bright the card's colour is shown on the second.
+const TRACK_SAT: f64 = 0.75;
+const TRACK_LIGHT: f64 = 0.62;
+const TRACK_DIM: f64 = 0.4;
+const TRACK_FULL: f64 = 0.6;
+const TRACK_HIGH: f64 = 0.45;
 /// Lightness of one's own colour of anything else, at strength 0 and at 100.
 const PALE: f64 = 0.93;
 const VIVID: f64 = 0.6;
@@ -260,7 +266,7 @@ fn unit(c: Rgb) -> Colour {
     c.map(|v| f64::from(v) / 255.0)
 }
 
-fn bytes(c: Colour) -> Rgb {
+pub(crate) fn bytes(c: Colour) -> Rgb {
     c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
@@ -360,6 +366,20 @@ fn mine(group: Group, hue: u16, strength: u8) -> Colour {
     match group {
         Group::Ground => from_hsl(hue, OWN_SAT * part, OWN_LIGHT),
         _ => from_hsl(hue, 0.92, PALE - (PALE - VIVID) * part),
+    }
+}
+
+/// The hues of the line that chooses one, all around.
+pub(crate) fn hue_track() -> [Rgb; 7] {
+    std::array::from_fn(|i| bytes(from_hsl(60.0 * i as f64, TRACK_SAT, TRACK_LIGHT)))
+}
+
+/// What the line of the strength runs through at this hue: from none of it over half to all of it.
+pub(crate) fn strength_track(group: Group, hue: u16) -> Vec<Rgb> {
+    match group {
+        // a dark card shows its colour too weakly to be told: the line is brighter than the card becomes
+        Group::Ground => [(0.0, TRACK_DIM), (TRACK_FULL, TRACK_HIGH)].map(|(s, l)| bytes(from_hsl(f64::from(hue), s, l))).to_vec(),
+        _ => [0, 50, 100].map(|part| bytes(mine(group, hue, part))).to_vec(),
     }
 }
 

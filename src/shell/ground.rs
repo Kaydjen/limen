@@ -84,6 +84,12 @@ impl Ground {
         self.next_read = None;
     }
 
+    /// A reading of a place where nothing of ours is on the screen: all of it is the background.
+    pub fn begin_bare(&mut self, (w, h): (i32, i32)) {
+        let n = (w.max(0) * h.max(0)) as usize;
+        self.begin(Ask { ours: vec![0; n * 4], mask: vec![0; n] });
+    }
+
     fn begin(&mut self, ask: Ask) {
         self.ask = Some(ask);
         self.next_read = None;
@@ -169,6 +175,10 @@ impl Shell {
 
     /// The answer is there. Redraws when an ink changed and lets a held panel out.
     pub(super) fn on_ground_read(&mut self, now: i64) {
+        // one reader for both: the answer goes to whoever asked
+        if self.on_sample_read(now) {
+            return;
+        }
         let changed = self.reader.take().is_some_and(|r| self.ground.finish(r, now));
         if changed && self.app.vis() == Vis::Preview && self.held.is_none() {
             self.redraw(now, false);

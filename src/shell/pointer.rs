@@ -3,7 +3,7 @@
 
 use super::Shell;
 use super::mouse::Act;
-use super::poll::wants_buttons;
+use super::poll::{Rest, rests, wants_buttons};
 use crate::app::{Card, Event};
 use crate::geometry::{self, Rect};
 use crate::panel::Vis;
@@ -20,8 +20,12 @@ pub(super) struct Watch {
     pub right: bool,
     /// Where the pointer was at the last poll that told the app, and how the panel was shown then.
     pub still: Option<((i32, i32), Vis)>,
-    /// It stands still on the open panel.
+    /// The last poll had nothing new to see.
     pub resting: bool,
+    /// The settings are open and the pointer is on none of our cards.
+    pub away: bool,
+    /// `pointer::last_input` as of the last full poll.
+    pub input: u32,
 }
 
 fn inside(r: &Rect, p: (f32, f32)) -> bool {
@@ -52,21 +56,46 @@ impl Shell {
             return;
         }
         let vis = self.app.vis();
-        let held = self.mouse.is_down() || self.mouse.right_is_down() || self.watch.left || self.watch.right;
-        self.watch.resting = vis == Vis::Expanded && self.watch.still == Some((at, vis)) && !held && !self.outside(logical, now);
+        let (menu, settings) = (self.app.menu().is_some(), self.app.settings().is_some());
+        let over_ours = self.cards.over_popups(at, now)
+            || match vis {
+                Vis::Expanded => !self.outside(logical, now),
+                Vis::Preview => inside(&self.app.rects().0, logical),
+                Vis::Hidden => false,
+            };
+        self.watch.away = settings && !over_ours;
+        let input = pointer::last_input();
+        let rest = Rest {
+            vis_expanded: vis == Vis::Expanded,
+            still: self.watch.still == Some((at, vis)),
+            held: self.mouse.is_down() || self.mouse.right_is_down() || self.popups.pressed() || self.watch.left || self.watch.right,
+            over_ours,
+            menu,
+            settings,
+            input: input != self.watch.input,
+        };
+        self.watch.resting = rests(rest);
         if self.watch.resting {
             // nothing new: a press here comes as a message of our window, and looking whether a
             // game is in front before the buttons may be read is dear
             return;
         }
-        let wanted = wants_buttons(vis, in_edge);
+        self.watch.input = input;
+        let wanted = wants_buttons(vis, in_edge) || menu;
         let buttons = if wanted { pointer::buttons() } else { None };
         let left = if wanted { buttons.is_some_and(|b| b.left) } else { self.mouse.is_down() };
         let right = buttons.is_some_and(|b| b.right);
         self.feed(Event::Pointer { pos: Some(logical), buttons: left }, now);
         let pressed = (left && !self.watch.left) || (right && !self.watch.right);
-        let held = self.mouse.is_down() || self.mouse.right_is_down();
-        if pressed && !held && self.app.vis() == Vis::Expanded && self.outside(logical, now) {
+        let held = self.mouse.is_down() || self.mouse.right_is_down() || self.popups.pressed();
+        // never for a press on a window of ours
+        let ours = self.cards.over_popups(at, now)
+            || match self.app.vis() {
+                Vis::Expanded => !self.outside(logical, now),
+                Vis::Preview => inside(&self.app.rects().0, logical),
+                Vis::Hidden => false,
+            };
+        if pressed && !held && (self.app.vis() == Vis::Expanded || menu) && !ours {
             self.feed(Event::OutsidePress, now);
         }
         (self.watch.left, self.watch.right) = (left, right);
@@ -83,6 +112,9 @@ impl Shell {
     // ---- messages of our windows ----
 
     pub(super) fn on_mouse(&mut self, e: Input, now: i64) {
+        if self.popup_mouse(&e, now) {
+            return;
+        }
         match e {
             Input::MouseMove { win, x, y } => self.on_move(win, (x, y), now),
             Input::MouseLeave { win } => self.on_leave(win, now),
@@ -162,17 +194,20 @@ impl Shell {
     fn on_right_down(&mut self, win: WinId, p: (i32, i32), now: i64) {
         let Some(card) = self.card_of(win) else { return };
         let hit = self.hit_from(card, win, p, now);
+        self.feed(Event::RightPress, now);
         if self.mouse.right_press(card, hit) {
             self.cards.capture(win, true);
         }
     }
 
     fn on_right_up(&mut self, win: WinId, p: (i32, i32), now: i64) {
-        let hit = self.hit_from(Card::Expanded, win, p, now);
+        let Some(card) = self.mouse.right_card() else { return };
+        let hit = self.hit_from(card, win, p, now);
         let Some(clicked) = self.mouse.right_release(hit) else { return };
         self.cards.capture(win, false);
         if let Some(hit) = clicked {
-            self.feed(Event::RightClick(hit), now);
+            let spot = self.spot(pointer::position());
+            self.feed(Event::RightClick { hit, spot }, now);
         }
     }
 

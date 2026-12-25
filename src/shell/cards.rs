@@ -246,18 +246,27 @@ impl Slot {
     }
 }
 
-// The windows of the panel, from the bottom one up: their places in `Cards::slots`.
+// The windows, from the bottom one up: their places in `Cards::slots`. The shadow of the card
+// of the settings lies under the panel, so that it does not darken it.
 const SHADOW: usize = 0;
-const PREVIEW: usize = 1;
-const EXPANDED: usize = 2;
-const ROUND_SHADOWS: usize = 3;
-const ROUNDS: usize = 4;
-const TIP: usize = 5;
-const WINDOWS: usize = 6;
+const CARD_SHADOW: usize = 1;
+const PREVIEW: usize = 2;
+const EXPANDED: usize = 3;
+const ROUND_SHADOWS: usize = 4;
+const ROUNDS: usize = 5;
+const CARD: usize = 6;
+const SAMPLE: usize = 7;
+const TIP: usize = 8;
+const MENU_SHADOW: usize = 9;
+const MENU: usize = 10;
+const WINDOWS: usize = 11;
 
 /// The mouse goes through the shadows and the hint.
 fn windows() -> [Slot; WINDOWS] {
-    std::array::from_fn(|i| Slot { keeps_pic: matches!(i, PREVIEW | EXPANDED), ..Slot::new(matches!(i, SHADOW | ROUND_SHADOWS | TIP)) })
+    std::array::from_fn(|i| Slot {
+        keeps_pic: matches!(i, PREVIEW | EXPANDED | CARD | MENU),
+        ..Slot::new(matches!(i, SHADOW | CARD_SHADOW | ROUND_SHADOWS | TIP | MENU_SHADOW))
+    })
 }
 
 fn card_slot(card: Card) -> usize {
@@ -288,12 +297,25 @@ pub struct Cards {
     seen_expanded: Option<view::Expanded>,
     seen_rounds: Option<view::Rounds>,
     seen_tip: Option<TipShown>,
+    seen_settings: Option<view::Settings>,
+    seen_sample: Option<view::Sample>,
+    seen_menu: Option<view::Menu>,
+    /// The monitor of the menu.
+    menu_geo: Geo,
+    /// The renderer holds caches of the card or of the menu.
+    extras_drawn: bool,
+    /// The windows of the settings and of the menu that were drawn in other colours.
+    repaint: [bool; WINDOWS],
     /// The Preview card's place in its picture, device px.
     preview_inset: (i32, i32),
     rects: (Rect, Rect),
     current: Option<Card>,
     drag: Option<Drag>,
 }
+
+mod popups;
+
+pub use popups::Popup;
 
 fn load_renderer() -> Option<Renderer> {
     let pair = |bold: &str, regular: &str| Some((system::read_font(bold)?, system::read_font(regular)?));
@@ -323,6 +345,12 @@ impl Cards {
             seen_expanded: None,
             seen_rounds: None,
             seen_tip: None,
+            seen_settings: None,
+            seen_sample: None,
+            seen_menu: None,
+            menu_geo: geo,
+            extras_drawn: false,
+            repaint: [false; WINDOWS],
             preview_inset: (0, 0),
             rects: (none, none),
             current: None,
@@ -341,9 +369,16 @@ impl Cards {
         self.seen_expanded = None;
         self.seen_rounds = None;
         self.halo_mask = None;
-        for s in &mut self.slots {
-            s.forget();
+        // the menu has a monitor of its own
+        for (i, s) in self.slots.iter_mut().enumerate() {
+            match i {
+                MENU_SHADOW | MENU => {}
+                CARD_SHADOW | CARD | SAMPLE => s.destroy(),
+                _ => s.forget(),
+            }
         }
+        self.seen_settings = None;
+        self.seen_sample = None;
         // a hint is not drawn again: it goes
         self.slots[TIP].free();
         self.seen_tip = None;
@@ -361,6 +396,8 @@ impl Cards {
         self.seen_preview = None;
         self.seen_expanded = None;
         self.seen_rounds = None;
+        // their pictures stay until then: what they show is still needed for the clicks
+        self.repaint = [true; WINDOWS];
         // a hint is not drawn again: it goes
         self.slots[TIP].free();
         self.seen_tip = None;
@@ -521,7 +558,7 @@ impl Cards {
 
     /// The buttons' windows have the card's place and pose; only their pictures and offset are their own.
     fn follow_card(&mut self) {
-        let [_, _, card, shadows, rounds, _] = &mut self.slots;
+        let [_, _, _, card, shadows, rounds, ..] = &mut self.slots;
         let tween = card.tween.without_scale();
         for s in [shadows, rounds] {
             let rest = (card.rest.0 + s.offset.0, card.rest.1 + s.offset.1);
@@ -569,7 +606,7 @@ impl Cards {
         self.current = Some(card);
         let slide = slid(self.edge, self.geo.scale);
         let came = if from_edge { slide } else { SHRUNK };
-        let [shadow, preview, expanded, ..] = &mut self.slots;
+        let [shadow, _, preview, expanded, ..] = &mut self.slots;
         match card {
             Card::Preview => {
                 preview.bring_in(came, now);
@@ -588,7 +625,7 @@ impl Cards {
     pub fn hide(&mut self, now: i64) {
         self.current = None;
         let slide = slid(self.edge, self.geo.scale);
-        let [shadow, preview, expanded, ..] = &mut self.slots;
+        let [shadow, _, preview, expanded, ..] = &mut self.slots;
         preview.send_out(slide, PREVIEW_FADE_OUT_MS, now);
         expanded.send_out(slide, FADE_MS, now);
         shadow.send_out(slide, FADE_MS, now);
@@ -632,6 +669,7 @@ impl Cards {
         if !self.slots[TIP].has_pic {
             self.seen_tip = None;
         }
+        self.release_popups();
         if self.slots.iter().all(|s| !s.on) {
             self.renderer = None;
         }
@@ -649,6 +687,10 @@ impl Cards {
         self.seen_expanded = None;
         self.seen_rounds = None;
         self.seen_tip = None;
+        self.seen_settings = None;
+        self.seen_sample = None;
+        self.seen_menu = None;
+        self.extras_drawn = false;
         self.current = None;
         self.drag = None;
     }
@@ -686,15 +728,25 @@ impl Cards {
         }
     }
 
+    /// Gives the mouse back, whichever window has it.
+    pub fn release_capture(&self) {
+        if let Some(l) = self.slots.iter().find_map(|s| s.layer.as_ref()) {
+            l.capture(false);
+        }
+    }
+
     pub fn drag_to(&mut self, to: (i32, i32), now: i64) {
         let Some(d) = self.drag.as_ref() else { return };
         let pose = Pose { dx: d.base.dx + (to.0 - d.from.0) as f32, dy: d.base.dy + (to.1 - d.from.1) as f32, ..d.base };
         let (card, expanded) = (card_slot(d.card), d.card == Card::Expanded);
+        let along = Pose { dx: (to.0 - d.from.0) as f32, dy: (to.1 - d.from.1) as f32, ..Pose::REST };
         // the round buttons follow their card by themselves, see `tick`
         for (i, slot) in self.slots.iter_mut().enumerate() {
             let shadow = expanded && i == SHADOW;
-            if i == card || shadow {
-                let p = if shadow { Pose { scale: 1.0, ..pose } } else { pose };
+            // the settings stand where they stood, so they only move by as much
+            let settings = matches!(i, CARD_SHADOW | CARD | SAMPLE) && slot.up();
+            if i == card || shadow || settings {
+                let p = if settings { along } else if shadow { Pose { scale: 1.0, ..pose } } else { pose };
                 slot.tween = Tween::new(p, p, now, 0, 0);
                 slot.settled = false;
             }
@@ -708,6 +760,20 @@ impl Cards {
         let rect = if d.card == Card::Preview { self.rects.0 } else { self.rects.1 };
         let (p, s) = (self.slots[card_slot(d.card)].tween.target(), self.geo.scale);
         Some(Rect { x: rect.x + p.dx / s, y: rect.y + p.dy / s, ..rect })
+    }
+
+    /// Ends the drag where nothing was dropped: the card and what goes with it go back.
+    pub fn cancel_drag(&mut self, now: i64) {
+        if self.drag.take().is_none() {
+            return;
+        }
+        for i in [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, CARD, SAMPLE] {
+            let s = &mut self.slots[i];
+            let to = s.tween.target();
+            if (to.dx, to.dy) != (0.0, 0.0) {
+                s.go(s.tween.at(now), Pose { dx: 0.0, dy: 0.0, ..to }, now, SLIDE_MS, FADE_MS);
+            }
+        }
     }
 
     // ---- the hint ----
@@ -749,6 +815,31 @@ mod tests {
 
     fn geo() -> Geo {
         Geo { origin: (-3840, 100), size: (3840, 2160), scale: 2.25 }
+    }
+
+    #[test]
+    fn the_menu_on_another_monitor_stands_right_and_moves_nothing_of_the_panel() {
+        use crate::app::{App, Event, MenuItem, Saved, Spot};
+        let panel = Geo { origin: (0, 0), size: (2560, 1440), scale: 1.5 };
+        let other = geo();
+        let mut app = App::new(Saved::default(), 0, 0);
+        let s = panel.screen();
+        app.event(Event::Screen { w: s.w, h: s.h }, 0);
+        app.event(Event::Call, 0);
+        let (rects, place) = (app.rects(), app.place());
+        // the tray of the other monitor, near its bottom right corner
+        let at = other.px(1600.0, 940.0);
+        let s = other.screen();
+        let area = Rect { x: 0.0, y: 0.0, w: s.w, h: s.h - 40.0 };
+        app.event(Event::TrayMenu(Spot { at: other.point_to_logical(at), area }), 10);
+        let menu = app.menu().expect("menu");
+        assert_eq!(menu.rows.first().map(|r| r.0), Some(MenuItem::Pin));
+        // 1600 is past the last place on the right, the menu goes up from the point
+        let left = s.w - 8.0 - 148.0;
+        assert_eq!(other.px(menu.rect.x, menu.rect.y), other.px(left, 940.0 - menu.rect.h));
+        let (x, y) = other.px(menu.rect.x, menu.rect.y);
+        assert!(other.contains((x, y)) && !panel.contains((x, y)));
+        assert_eq!((app.rects(), app.place()), (rects, place));
     }
 
     #[test]
@@ -843,10 +934,25 @@ mod tests {
 
     #[test]
     fn the_windows_go_from_the_shadow_up_to_the_hint_and_three_let_the_mouse_through() {
-        assert_eq!([SHADOW, PREVIEW, EXPANDED, ROUND_SHADOWS, ROUNDS, TIP], [0, 1, 2, 3, 4, 5]);
-        assert_eq!(WINDOWS, TIP + 1);
+        let order = [SHADOW, CARD_SHADOW, PREVIEW, EXPANDED, ROUND_SHADOWS, ROUNDS, CARD, SAMPLE, TIP, MENU_SHADOW, MENU];
+        assert_eq!(order, std::array::from_fn(|i| i), "the menu lies over the hint, the hint over the settings");
+        assert_eq!(WINDOWS, MENU + 1);
         let through: Vec<bool> = Cards::new(geo()).slots.iter().map(|s| s.click_through).collect();
-        assert_eq!(through, [true, false, false, true, false, true]);
+        assert_eq!(through, [true, true, false, false, true, false, false, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_card_is_shown_and_hidden_by_its_own_windows_only() {
+        let coming = |c: &Cards| -> Vec<usize> { (0..WINDOWS).filter(|&i| c.slots[i].tween.target().alpha > 0.0).collect() };
+        let mut c = Cards::new(geo());
+        c.show(Card::Preview, true, 0);
+        assert_eq!(coming(&c), [PREVIEW]);
+        c.slots[PREVIEW].on = true;
+        c.show(Card::Expanded, false, 0);
+        assert_eq!(coming(&c), [SHADOW, EXPANDED]);
+        [SHADOW, EXPANDED].into_iter().for_each(|i| c.slots[i].on = true);
+        c.hide(0);
+        assert!(coming(&c).is_empty());
     }
 
     #[test]
@@ -868,7 +974,10 @@ mod tests {
     fn another_monitor_forgets_every_picture() {
         let mut c = filled();
         c.set_geo(Geo { scale: 1.0, ..geo() });
-        assert!(c.slots.iter().all(|s| !s.has_pic));
+        // the menu stands on a monitor of its own and stays
+        let kept = |i: usize| i == MENU || i == MENU_SHADOW;
+        assert!(c.slots.iter().enumerate().all(|(i, s)| s.has_pic == kept(i)));
+        c.close_menu();
         c.tick(0);
         assert!(!c.animating(), "a window without a picture asks for no frames");
     }
@@ -909,6 +1018,8 @@ mod tests {
             hover: None,
             pressed: false,
             hover_mix: 0.0,
+            hot: None,
+            shade: [0.0; 7], lit: None, lit_mix: 0.0, ghost: None,
         });
         let arc = Arc::layout(Rect { x: 500.0, y: 250.0, w: EXPANDED_W, h: EXPANDED_H });
         c.seen_rounds = Some(view::Rounds { arc, sound, alpha, out: [1.0; 3], hover: None });

@@ -6,9 +6,12 @@ use std::cell::Cell;
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsWindow, SetForegroundWindow};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
+};
 
-use super::input::set_typing;
+use super::input::{WinId, set_typing};
 use super::layer::Layer;
 
 thread_local! {
@@ -20,10 +23,11 @@ thread_local! {
 pub fn take(layer: &Layer) -> bool {
     // SAFETY: a plain query.
     let before = unsafe { GetForegroundWindow() };
-    if before != layer.hwnd() {
-        PREVIOUS.with(|p| p.set(before));
+    PREVIOUS.with(|p| p.set(previous_after_take(before, is_ours(before), p.get())));
+    let old = OURS.with(|o| o.replace(layer.hwnd()));
+    if !old.is_null() && old != layer.hwnd() {
+        set_typing(old, false);
     }
-    OURS.with(|o| o.set(layer.hwnd()));
     set_typing(layer.hwnd(), true);
     layer.set_no_activate(false);
     // SAFETY: a plain call on our window.
@@ -31,6 +35,22 @@ pub fn take(layer: &Layer) -> bool {
     layer.set_no_activate(true);
     // SAFETY: a plain query.
     ok && unsafe { GetForegroundWindow() } == layer.hwnd()
+}
+
+/// The window to give the keyboard back to: the program that had it, never a window of ours.
+fn previous_after_take(before: HWND, before_is_ours: bool, kept: HWND) -> HWND {
+    if before_is_ours { kept } else { before }
+}
+
+/// Whether the window belongs to this program: all of them live on this thread.
+pub(super) fn is_ours(hwnd: HWND) -> bool {
+    // SAFETY: a plain query; a null or dead handle gives zero.
+    !hwnd.is_null() && unsafe { GetWindowThreadProcessId(hwnd, std::ptr::null_mut()) == GetCurrentThreadId() }
+}
+
+/// Whether `win` is the window that has the typing state.
+pub fn holds(win: WinId) -> bool {
+    OURS.with(|o| o.get() as WinId == win)
 }
 
 /// Returns the foreground to the window recorded by `take`, only if we still hold it.
@@ -62,4 +82,19 @@ pub fn release() {
 pub fn shift_down() -> bool {
     // SAFETY: a plain query.
     unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previous_never_holds_a_window_of_ours() {
+        let program = 1 as HWND;
+        let ours = 2 as HWND;
+        assert_eq!(previous_after_take(program, false, std::ptr::null_mut()), program);
+        // from the panel to the menu and back: the program stays
+        assert_eq!(previous_after_take(ours, true, program), program);
+        assert!(previous_after_take(ours, true, std::ptr::null_mut()).is_null());
+    }
 }

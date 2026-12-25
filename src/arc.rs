@@ -17,8 +17,13 @@ pub struct Arc {
 impl Arc {
     /// For the card `card` on its monitor.
     pub fn layout(card: Rect) -> Arc {
+        Arc::layout_beside(card, false)
+    }
+
+    /// The same when something else may stand at the card's left side: the buttons then keep off it.
+    pub fn layout_beside(card: Rect, left_taken: bool) -> Arc {
         let need = ROUND_OFF + ROUND_SIZE / 2.0 + 2.0;
-        let left = card.x >= need;
+        let left = card.x >= need && !left_taken;
         // a row above the card needs room for its hints too
         let top = card.y >= need + if left { 0.0 } else { TIP_OVER };
         let mirrored = !left && !top;

@@ -89,7 +89,7 @@ impl PanelSM {
         if self.vis == Vis::Expanded { c.expanded_region } else { c.preview_region }
     }
 
-    fn in_region(&self, c: &Ctx) -> bool {
+    pub fn in_region(&self, c: &Ctx) -> bool {
         (c.beside && self.vis == Vis::Expanded) || c.pointer.is_some_and(|p| self.region(c).contains(p))
     }
 
@@ -205,6 +205,16 @@ impl PanelSM {
         if self.vis == Vis::Preview {
             self.set_vis(c, now, Vis::Expanded);
         }
+    }
+
+    /// The settings open the whole panel, from whatever it shows.
+    pub fn show(&mut self, c: &Ctx, now: i64) {
+        self.set_vis(c, now, Vis::Expanded);
+    }
+
+    /// The panel goes away at once.
+    pub fn hide(&mut self, c: &Ctx, now: i64) {
+        self.set_vis(c, now, Vis::Hidden);
     }
 
     /// A countdown ended: the panel comes out, except over an exclusive full-screen app

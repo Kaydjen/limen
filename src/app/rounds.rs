@@ -102,7 +102,7 @@ impl RoundsState {
 impl App {
     /// Where the round buttons stand at the current place.
     pub fn arc(&self) -> Arc {
-        Arc::layout(self.rects().1)
+        Arc::layout_beside(self.rects().1, self.takes_left())
     }
 
     /// The pointer from the card's top left corner.

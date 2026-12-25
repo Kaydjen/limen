@@ -17,6 +17,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use super::keyboard;
 use super::util::{NAME, wide};
 
 /// The window an event belongs to (its handle).
@@ -42,6 +43,8 @@ pub enum Event {
     TimeChanged,
     /// A setting of the system changed, the way it shows the time among others.
     SettingChanged,
+    /// The PC is going to sleep.
+    Suspending,
     SessionLock,
     SessionUnlock,
     DisplayOn,
@@ -170,6 +173,11 @@ fn track_leave(hwnd: HWND) {
     }
 }
 
+/// The keyboard moving from one window of ours to another is not a loss of focus.
+fn focus_lost(win: WinId, to_ours: bool) -> Option<Event> {
+    (!to_ours).then_some(Event::FocusLost { win })
+}
+
 fn char_event(win: WinId, unit: u16) -> Option<Event> {
     let high = HIGH_SURROGATE.with(Cell::take);
     let ch = match unit {
@@ -214,7 +222,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         WM_CAPTURECHANGED if lp != hwnd as LPARAM => Some(Event::CaptureLost { win }),
         WM_KEYDOWN => Some(Event::KeyDown { win, vk: wp as u32 }),
         WM_CHAR => char_event(win, wp as u16),
-        WM_KILLFOCUS => Some(Event::FocusLost { win }),
+        WM_KILLFOCUS => focus_lost(win, keyboard::is_ours(wp as HWND)),
         WM_DPICHANGED => Some(Event::DpiChanged { win, dpi: (wp & 0xFFFF) as u32 }),
         WM_DISPLAYCHANGE => Some(Event::DisplayChanged),
         WM_TIMECHANGE if has_flag(hwnd, FLAG_HUB) => Some(Event::TimeChanged),
@@ -231,6 +239,7 @@ fn translate(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Event> {
         },
         WM_POWERBROADCAST => match wp as u32 {
             PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => Some(Event::Resume),
+            PBT_APMSUSPEND => Some(Event::Suspending),
             PBT_POWERSETTINGCHANGE => display_state_event(lp),
             _ => None,
         },
@@ -387,6 +396,12 @@ mod tests {
         assert_ne!(cursor(true), cursor(false));
         // SAFETY: made above.
         unsafe { DestroyWindow(hwnd) };
+    }
+
+    #[test]
+    fn there_is_no_focus_lost_between_our_own_windows() {
+        assert_eq!(focus_lost(1, true), None);
+        assert_eq!(focus_lost(1, false), Some(Event::FocusLost { win: 1 }));
     }
 
     #[test]

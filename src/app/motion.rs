@@ -45,6 +45,11 @@ impl Tween {
         (self.from, self.to) = (v, v);
     }
 
+    /// Where it is going, or where it is.
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
     pub fn moving(&self, now: i64) -> bool {
         self.end(now).is_some()
     }

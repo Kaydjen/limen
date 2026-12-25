@@ -17,4 +17,4 @@ pub use front::{Front, GameGate};
 pub use input::{Event, Hub, WinId};
 pub use layer::{Layer, frame};
 pub use screen::{Monitor, ReadResult, Rect, ScreenReader, Side, Taskbar};
-pub use tray::{Tray, TrayAction, TrayMenu};
+pub use tray::Tray;

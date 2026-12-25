@@ -104,3 +104,34 @@ pub const MIN_CONTRAST: f32 = 3.0;
 pub const MIXED_SHARE: f32 = 0.15;
 /// The choice is kept within this distance of a limit, so it does not flicker.
 pub const MIXED_KEEP: f32 = 0.04;
+
+// ---- settings ----
+
+pub const SET_W: f32 = 216.0;
+pub const SET_H: f32 = 284.0;
+/// Between the card and the panel or the small view.
+pub const SET_GAP: f32 = 8.0;
+/// Between the card and the panel when the round buttons need the place.
+pub const SET_GAP_WIDE: f32 = 54.0;
+/// What one notch of the wheel moves a line by.
+pub const WHEEL_HUE: i32 = 5;
+pub const WHEEL_STRENGTH: i32 = 5;
+pub const WHEEL_GLASS: i32 = 2;
+/// How long the pointer drawn on the panel stands on one thing.
+pub const WALK_MS: i64 = 1100;
+/// How long the drawn pointer is on its way to the next thing, and when that thing lights up.
+pub const WALK_GLIDE_MS: i64 = 380;
+pub const WALK_LIGHT_MS: i64 = 260;
+/// The countdown that the panel and the small view show while none runs, s.
+pub const SAMPLE_LEFT: i64 = 754;
+pub const SAMPLE_TOTAL: i64 = 1500;
+
+// ---- menu ----
+
+pub const MENU_W: f32 = 148.0;
+pub const MENU_ROW: f32 = 32.0;
+pub const MENU_PAD: f32 = 8.0;
+/// The least distance of the menu from the sides of the free screen.
+pub const MENU_MARGIN: f32 = 4.0;
+/// A right button this soon after the menu lost the focus is the press that took it.
+pub const MENU_REOPEN_MS: i64 = 200;

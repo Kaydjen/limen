@@ -5,6 +5,7 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
 use tiny_skia::{BlendMode, FillRule, FilterQuality, LineCap, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 use super::Renderer;
+use super::blur;
 use super::halo::{self, Glow, Job};
 use super::extras::drop_shadow;
 use super::icons::{self, Icon};
@@ -12,7 +13,7 @@ use super::layout::*;
 use super::shapes::{Rect, fill_rrect, mix, paint, rrect};
 use super::text::Weight;
 use crate::consts::*;
-use crate::look::Palette;
+use crate::look::{Group, Palette};
 use crate::view::*;
 
 /// The level: its size under the pointer, the share of it at rest, its padding, its speaker and its arrows.
@@ -87,6 +88,15 @@ const RESET_ICON_Y: f32 = 12.0;
 const RESET_OFF: f32 = 0.3;
 /// The buttons that the window of a preset leaves aside lose this share of their light.
 const ASIDE: f32 = 0.45;
+/// What a group keeps of its light while only another one is to stand out.
+const DIMMED: f32 = 0.15;
+/// The drawn pointer: its shape on a 24 px grid, its size, its outline and its shadow.
+const POINTER: &str = "M5 2.5v17l4.5-4.1 2.8 5.9 2.8-1.3-2.8-5.7 6-.6z";
+const POINTER_SIZE: f32 = 20.0;
+const POINTER_OUTLINE: f32 = 1.4;
+const POINTER_SHADOW_DY: f32 = 1.0;
+const POINTER_SHADOW_SIGMA: f32 = 2.0;
+const POINTER_SHADOW_ALPHA: f32 = 0.6;
 
 impl Renderer {
     pub fn draw_expanded(&mut self, v: &Expanded, scale: f32, pm: &mut Pixmap) {
@@ -96,7 +106,7 @@ impl Renderer {
         match &v.main {
             Main::Pick { reels, edit, rings_at, presets, pop } => {
                 if pop.is_none() {
-                    self.pick(reels, edit.as_ref(), scale, pm);
+                    self.pick(reels, edit.as_ref(), [keep(v, Group::Accent), keep(v, Group::Labels)], scale, pm);
                 }
                 self.start_button(v, rings_at.as_deref(), scale, pm);
                 self.presets(v, *presets, pop.as_ref(), scale, pm);
@@ -107,10 +117,11 @@ impl Renderer {
                 }
             }
             Main::Ring { kind, digits, part, total, rings_at, turned, .. } => {
-                self.ring(*kind, *part, scale, pm);
-                self.digits(*kind, digits, *turned, scale, pm);
-                self.text(pm, Weight::Regular, total, SMALL_EM, (TOTAL.cx(), TOTAL.cy()), self.palette.labels.caption, 1.0, scale);
-                self.clock(rings_at, scale, pm);
+                self.ring(*kind, *part, keep(v, Group::Arc), scale, pm);
+                self.digits(*kind, digits, *turned, keep(v, Group::Accent), scale, pm);
+                let labels = keep(v, Group::Labels);
+                self.text(pm, Weight::Regular, total, SMALL_EM, (TOTAL.cx(), TOTAL.cy()), self.palette.labels.caption, labels, scale);
+                self.clock(rings_at, labels, scale, pm);
                 self.turn_marks(v, digits, scale, pm);
                 self.row_buttons(v, *kind, scale, pm);
             }
@@ -121,6 +132,9 @@ impl Renderer {
         self.pin(v, scale, pm);
         self.flush(scale, pm);
         self.waiting = None;
+        if let Some(at) = v.ghost {
+            drawn_pointer(pm, at, scale);
+        }
     }
 
     /// Draws the texts that wait, with the glow under them.
@@ -133,7 +147,7 @@ impl Renderer {
         }
     }
 
-    fn card_background(&mut self, s: f32, pm: &mut Pixmap) {
+    pub(super) fn card_background(&mut self, s: f32, pm: &mut Pixmap) {
         let key = (pm.width(), pm.height(), s.to_bits());
         if self.card.as_ref().map(|c| c.0) != Some(key) {
             let mut bg = Pixmap::new(pm.width(), pm.height()).expect("the card has a size");
@@ -165,7 +179,7 @@ impl Renderer {
     }
 
     /// Width in logical px.
-    fn width(&mut self, w: Weight, text: &str, em: f32, s: f32) -> f32 {
+    pub(super) fn width(&mut self, w: Weight, text: &str, em: f32, s: f32) -> f32 {
         self.fonts.width(w, text, em * s) / s
     }
 
@@ -182,7 +196,9 @@ impl Renderer {
         let off = v.sound.off();
         let sign = off && !v.sound.open;
         let p = self.palette;
-        let ink = mix(if off { p.labels.muted } else { p.labels.caption }, p.hover, grown);
+        let shine = |rest: Rgb| if v.lit == Some(Hit::Level) { mix(rest, p.hover, v.lit_mix) } else { rest };
+        let ink = shine(mix(if off { p.labels.muted } else { p.labels.caption }, p.hover, grown));
+        let kept = keep(v, Group::Labels);
         let text = format!("{}%", v.sound.percent);
         let w = if sign { SPEAKER } else { self.width(Weight::Regular, &text, LEVEL_EM, s) } * k;
         let left = if v.mirrored { r.x + r.w - LEVEL_PAD - w } else { r.x + LEVEL_PAD };
@@ -190,12 +206,12 @@ impl Renderer {
         if sign {
             // the large sign sits on a whole px before it is scaled
             let top = cy + ((r.h - SPEAKER) / 2.0).round() + SPEAKER / 2.0 - r.h / 2.0 - SPEAKER * k / 2.0;
-            icons::draw(pm, Icon::SoundOff, (left, top), SPEAKER * k, false, p.labels.muted, 1.0, s);
+            icons::draw(pm, Icon::SoundOff, (left, top), SPEAKER * k, false, shine(p.labels.muted), kept, s);
         } else {
             // the baseline of the large text, scaled about the middle
             let base = cy + self.below(Weight::Regular, LEVEL_EM, s) * k;
             let at = base - self.below(Weight::Regular, LEVEL_EM * k, s);
-            self.text(pm, Weight::Regular, &text, LEVEL_EM * k, (left + w / 2.0, at), ink, 1.0, s);
+            self.text(pm, Weight::Regular, &text, LEVEL_EM * k, (left + w / 2.0, at), ink, kept, s);
         }
         if sign || grown <= 0.0 || v.hover != Some(Hit::Level) {
             return;
@@ -214,17 +230,17 @@ impl Renderer {
         let r = pin(v.mirrored);
         let p = &self.palette;
         let ink = lit(v, Hit::Pin, if v.pinned { p.labels.time } else { p.labels.pin }, p.hover);
-        icons::draw(pm, Icon::Pin, (r.cx() - ICON / 2.0, r.cy() - ICON / 2.0), ICON, v.pinned, ink, 1.0, s);
+        icons::draw(pm, Icon::Pin, (r.cx() - ICON / 2.0, r.cy() - ICON / 2.0), ICON, v.pinned, ink, keep(v, Group::Labels), s);
     }
 
-    fn ring(&mut self, kind: RingKind, part: f32, s: f32, pm: &mut Pixmap) {
+    fn ring(&mut self, kind: RingKind, part: f32, kept: f32, s: f32, pm: &mut Pixmap) {
         let (cx, cy) = (RING_BOX.cx(), RING_BOX.cy());
         let stroke = Stroke { width: RING_STROKE, line_cap: LineCap::Round, ..Stroke::default() };
         let tf = Transform::from_scale(s, s);
         let p = self.palette;
         let track = match kind {
-            RingKind::Finished => paint(p.done_low, 1.0),
-            _ => paint(p.over, TRACK_ALPHA),
+            RingKind::Finished => paint(p.done_low, kept),
+            _ => paint(p.over, TRACK_ALPHA * kept),
         };
         if let Some(circle) = PathBuilder::from_circle(cx, cy, RING_R) {
             pm.stroke_path(&circle, &track, &stroke, tf, None);
@@ -233,16 +249,17 @@ impl Renderer {
             let left = if kind == RingKind::Paused { p.steps[4] } else { p.arc };
             if let Some(arc) = icons::arc(cx, cy, RING_R, -FRAC_PI_2, part.min(1.0) * TAU) {
                 match &mut self.waiting {
-                    Some(jobs) => jobs.push(Job::Arc { path: arc, stroke, rgb: left, scale: s, within: RING_BOX }),
+                    Some(jobs) => jobs.push(Job::Arc { path: arc, stroke, rgb: left, alpha: kept, scale: s, within: RING_BOX }),
                     None => {
-                        pm.stroke_path(&arc, &paint(left, 1.0), &stroke, tf, None);
+                        // on a solid card the faded arc is one colour, which the track under it cannot shine through
+                        pm.stroke_path(&arc, &paint(mix(p.ground, left, kept), 1.0), &stroke, tf, None);
                     }
                 }
             }
         }
     }
 
-    fn digits(&mut self, kind: RingKind, digits: &str, turned: Option<Turned>, s: f32, pm: &mut Pixmap) {
+    fn digits(&mut self, kind: RingKind, digits: &str, turned: Option<Turned>, kept: f32, s: f32, pm: &mut Pixmap) {
         let em = if digits.len() > 5 { DIGITS_LONG_EM } else { DIGITS_EM };
         let p = self.palette;
         let (ink, colon) = match kind {
@@ -259,21 +276,21 @@ impl Renderer {
                 }
                 None => (0.0, 1.0),
             };
-            self.text(pm, Weight::Semibold, text, em, (r.cx(), r.cy() + dy), ink, alpha, s);
+            self.text(pm, Weight::Semibold, text, em, (r.cx(), r.cy() + dy), ink, alpha * kept, s);
             if let Some(&(_, next)) = parts.get(i + 1) {
                 let cx = (r.x + r.w + next.x) / 2.0;
-                self.write(pm, Weight::Semibold, ":", em * s, (cx * s, r.cy() * s), colon, 1.0, true);
+                self.write(pm, Weight::Semibold, ":", em * s, (cx * s, r.cy() * s), colon, kept, true);
             }
         }
     }
 
     /// The time it rings at, with a bell before it.
-    fn clock(&mut self, text: &str, s: f32, pm: &mut Pixmap) {
+    fn clock(&mut self, text: &str, kept: f32, s: f32, pm: &mut Pixmap) {
         let w = self.width(Weight::Regular, text, CLOCK_EM, s);
         let left = EXPANDED_W / 2.0 - (CLOCK_ICON + CLOCK_GAP + w) / 2.0;
         let ink = self.palette.labels.time;
-        icons::draw(pm, Icon::Bell, (left, (CLOCK_Y - CLOCK_ICON / 2.0).round()), CLOCK_ICON, true, ink, 1.0, s);
-        self.text(pm, Weight::Regular, text, CLOCK_EM, (left + CLOCK_ICON + CLOCK_GAP + w / 2.0, CLOCK_Y), ink, 1.0, s);
+        icons::draw(pm, Icon::Bell, (left, (CLOCK_Y - CLOCK_ICON / 2.0).round()), CLOCK_ICON, true, ink, kept, s);
+        self.text(pm, Weight::Regular, text, CLOCK_EM, (left + CLOCK_ICON + CLOCK_GAP + w / 2.0, CLOCK_Y), ink, kept, s);
     }
 
     /// The arrows above and below the part that the wheel would turn now.
@@ -292,22 +309,29 @@ impl Renderer {
     }
 
     fn start_button(&mut self, v: &Expanded, rings_at: Option<&str>, s: f32, pm: &mut Pixmap) {
-        let hot = if v.hover == Some(Hit::Start) { v.hover_mix } else { 0.0 };
+        let hot = if v.hover == Some(Hit::Start) {
+            v.hover_mix
+        } else if v.lit == Some(Hit::Start) {
+            v.lit_mix
+        } else {
+            0.0
+        };
+        let (controls, labels) = (keep(v, Group::Controls), keep(v, Group::Labels));
         let p = self.palette;
         let Some(text) = rings_at else {
             over(pm, START, BUTTON_BG, &p, s);
-            icons::draw(pm, Icon::Play, (START.cx() - ICON / 2.0, START.cy() - ICON / 2.0), ICON, true, p.controls.nothing, 1.0, s);
+            icons::draw(pm, Icon::Play, (START.cx() - ICON / 2.0, START.cy() - ICON / 2.0), ICON, true, p.controls.nothing, controls, s);
             return;
         };
         over(pm, START, between(START_BG, START_BG_HOVER, hot), &p, s);
         let side = ICON * ARROW_SCALE;
-        icons::draw(pm, Icon::Play, (START.cx() - side / 2.0, START.cy() - ARROW_UP - side / 2.0), side, true, mix(p.controls.start, p.hover, hot), 1.0, s);
+        icons::draw(pm, Icon::Play, (START.cx() - side / 2.0, START.cy() - ARROW_UP - side / 2.0), side, true, mix(p.controls.start, p.hover, hot), controls, s);
         let ink = mix(p.labels.time, p.hover, hot);
         let w = self.width(Weight::Regular, text, AT_EM, s);
         let left = START.cx() - (AT_ICON + AT_GAP + w) / 2.0;
         let cy = START_TIME.cy();
-        icons::draw(pm, Icon::Bell, (left, cy - AT_ICON / 2.0), AT_ICON, true, ink, 1.0, s);
-        self.text(pm, Weight::Regular, text, AT_EM, (left + AT_ICON + AT_GAP + w / 2.0, cy), ink, 1.0, s);
+        icons::draw(pm, Icon::Bell, (left, cy - AT_ICON / 2.0), AT_ICON, true, ink, labels, s);
+        self.text(pm, Weight::Regular, text, AT_EM, (left + AT_ICON + AT_GAP + w / 2.0, cy), ink, labels, s);
     }
 
     fn presets(&mut self, v: &Expanded, faces: Faces, pop: Option<&Pop>, s: f32, pm: &mut Pixmap) {
@@ -317,16 +341,18 @@ impl Renderer {
             let p = self.palette;
             let ink = if open { p.steps[0] } else { lit(v, hit, p.presets.ink, p.hover) };
             let bg = if open { BUTTON_OPEN } else { button_bg(v, hit) };
-            over(pm, r, bg, &p, s);
+            let kept = keep(v, Group::Presets);
+            over(pm, r, faded(bg, kept), &p, s);
             match faces {
-                Faces::Unit(unit, n) => self.unit_face(r, unit, n[i], ink, s, pm),
-                Faces::Full(secs) => self.full_face(r, secs[i], ink, s, pm),
+                Faces::Unit(unit, n) => self.unit_face(r, unit, n[i], ink, kept, s, pm),
+                Faces::Full(secs) => self.full_face(r, secs[i], ink, kept, s, pm),
             }
         }
     }
 
     /// One number; hours and seconds carry their letter, on the same baseline.
-    fn unit_face(&mut self, r: Rect, unit: Col, n: i64, ink: Rgb, s: f32, pm: &mut Pixmap) {
+    #[allow(clippy::too_many_arguments)]
+    fn unit_face(&mut self, r: Rect, unit: Col, n: i64, ink: Rgb, kept: f32, s: f32, pm: &mut Pixmap) {
         let number = n.to_string();
         let letter = match unit {
             Col::Hours => "h",
@@ -336,15 +362,15 @@ impl Renderer {
         let w = self.width(Weight::Semibold, &number, BUTTON_EM, s);
         let lw = if letter.is_empty() { 0.0 } else { UNIT_GAP + self.width(Weight::Regular, letter, UNIT_EM, s) };
         let left = r.cx() - (w + lw) / 2.0;
-        self.text(pm, Weight::Semibold, &number, BUTTON_EM, (left + w / 2.0, r.cy()), ink, 1.0, s);
+        self.text(pm, Weight::Semibold, &number, BUTTON_EM, (left + w / 2.0, r.cy()), ink, kept, s);
         if !letter.is_empty() {
             let cy = r.cy() + self.below(Weight::Semibold, BUTTON_EM, s) - self.below(Weight::Regular, UNIT_EM, s);
-            self.text(pm, Weight::Regular, letter, UNIT_EM, (left + w + (UNIT_GAP + lw) / 2.0, cy), self.palette.presets.low, 1.0, s);
+            self.text(pm, Weight::Regular, letter, UNIT_EM, (left + w + (UNIT_GAP + lw) / 2.0, cy), self.palette.presets.low, kept, s);
         }
     }
 
     /// Hours, minutes and seconds; the parts that are zero and the colons are dim.
-    fn full_face(&mut self, r: Rect, secs: i64, ink: Rgb, s: f32, pm: &mut Pixmap) {
+    fn full_face(&mut self, r: Rect, secs: i64, ink: Rgb, kept: f32, s: f32, pm: &mut Pixmap) {
         let parts = [secs / 3600, secs / 60 % 60, secs % 60];
         let low = self.palette.presets.low;
         let pair = self.width(Weight::Semibold, "00", FULL_EM, s);
@@ -352,10 +378,10 @@ impl Renderer {
         let mut x = r.cx() - (3.0 * pair + 2.0 * colon) / 2.0;
         for (i, n) in parts.into_iter().enumerate() {
             if i > 0 {
-                self.text(pm, Weight::Semibold, ":", FULL_EM, (x + colon / 2.0, r.cy() - FULL_COLON_LIFT), low, 1.0, s);
+                self.text(pm, Weight::Semibold, ":", FULL_EM, (x + colon / 2.0, r.cy() - FULL_COLON_LIFT), low, kept, s);
                 x += colon;
             }
-            self.text(pm, Weight::Semibold, &format!("{n:02}"), FULL_EM, (x + pair / 2.0, r.cy()), if n == 0 { low } else { ink }, 1.0, s);
+            self.text(pm, Weight::Semibold, &format!("{n:02}"), FULL_EM, (x + pair / 2.0, r.cy()), if n == 0 { low } else { ink }, kept, s);
             x += pair;
         }
     }
@@ -364,7 +390,9 @@ impl Renderer {
     fn row_buttons(&mut self, v: &Expanded, kind: RingKind, s: f32, pm: &mut Pixmap) {
         let p = self.palette;
         for (hit, r) in row(&v.main) {
-            over(pm, r, button_bg(v, hit), &p, s);
+            let kept = keep(v, Group::Controls);
+            // the presets of the row are drawn with the others
+            over(pm, r, faded(button_bg(v, hit), kept), &p, s);
             let rest = match hit {
                 Hit::Toggle if kind == RingKind::Paused => p.controls.resume,
                 Hit::Done => p.controls.resume,
@@ -376,17 +404,17 @@ impl Renderer {
             match hit {
                 Hit::Toggle => {
                     let icon = if kind == RingKind::Paused { Icon::Play } else { Icon::Pause };
-                    icons::draw(pm, icon, at, ICON, false, ink, 1.0, s);
+                    icons::draw(pm, icon, at, ICON, false, ink, kept, s);
                 }
-                Hit::Stop => icons::draw(pm, Icon::Stop, at, ICON, true, ink, 1.0, s),
-                Hit::Done => icons::draw(pm, Icon::Done, at, ICON, false, ink, 1.0, s),
+                Hit::Stop => icons::draw(pm, Icon::Stop, at, ICON, true, ink, kept, s),
+                Hit::Done => icons::draw(pm, Icon::Done, at, ICON, false, ink, kept, s),
                 Hit::Next => {
                     let Main::Ring { next: Some(minutes), .. } = &v.main else { continue };
                     let text = minutes.to_string();
                     let w = self.width(Weight::Semibold, &text, BUTTON_EM, s);
                     let left = r.cx() - (NEXT_ICON + NEXT_GAP + w) / 2.0;
-                    icons::draw(pm, Icon::Play, (left, r.cy() - NEXT_ICON / 2.0), NEXT_ICON, true, ink, 1.0, s);
-                    self.text(pm, Weight::Semibold, &text, BUTTON_EM, (left + NEXT_ICON + NEXT_GAP + w / 2.0, r.cy()), ink, 1.0, s);
+                    icons::draw(pm, Icon::Play, (left, r.cy() - NEXT_ICON / 2.0), NEXT_ICON, true, ink, kept, s);
+                    self.text(pm, Weight::Semibold, &text, BUTTON_EM, (left + NEXT_ICON + NEXT_GAP + w / 2.0, r.cy()), ink, kept, s);
                 }
                 _ => {}
             }
@@ -406,7 +434,8 @@ impl Renderer {
         }
     }
 
-    fn pick(&mut self, reels: &[f32; 3], edit: Option<&Edit>, s: f32, pm: &mut Pixmap) {
+    /// `kept` = what the reels and the words above them keep of their light.
+    fn pick(&mut self, reels: &[f32; 3], edit: Option<&Edit>, [time, labels]: [f32; 2], s: f32, pm: &mut Pixmap) {
         let typing = edit.is_some();
         let p = self.palette;
         for c in Col::ALL {
@@ -416,17 +445,18 @@ impl Renderer {
                 Col::Seconds => "Seconds",
             };
             let cap = cap(c);
-            self.text(pm, Weight::Regular, name, CAP_EM, (cap.cx(), cap.cy()), p.labels.caption, 1.0, s);
-            self.reel(c, reels[c.index()], edit.filter(|e| e.col == c), typing, s, pm);
+            self.text(pm, Weight::Regular, name, CAP_EM, (cap.cx(), cap.cy()), p.labels.caption, labels, s);
+            self.reel(c, reels[c.index()], edit.filter(|e| e.col == c), typing, time, s, pm);
         }
         let ink = if typing { p.steps[4] } else { p.steps[3] };
         for c in [Col::Hours, Col::Minutes] {
             let r = col(c);
-            self.text(pm, Weight::Semibold, ":", REEL_EM, (r.x + r.w + COLON_W / 2.0, COLON_Y + ROW / 2.0), ink, 1.0, s);
+            self.text(pm, Weight::Semibold, ":", REEL_EM, (r.x + r.w + COLON_W / 2.0, COLON_Y + ROW / 2.0), ink, time, s);
         }
     }
 
-    fn reel(&mut self, c: Col, pos: f32, edit: Option<&Edit>, typing: bool, s: f32, pm: &mut Pixmap) {
+    #[allow(clippy::too_many_arguments)]
+    fn reel(&mut self, c: Col, pos: f32, edit: Option<&Edit>, typing: bool, kept: f32, s: f32, pm: &mut Pixmap) {
         let r = col(c);
         // the layer starts on a whole device px at or before the reel
         let (x, y) = ((r.x * s).floor(), (REEL_TOP * s).floor());
@@ -456,6 +486,9 @@ impl Renderer {
             }
         }
         fade_ends(&mut layer, top, s);
+        if kept < 1.0 {
+            layer.data_mut().iter_mut().for_each(|v| *v = (f32::from(*v) * kept).round() as u8);
+        }
         match &mut self.waiting {
             Some(jobs) => jobs.push(Job::Layer { pic: layer, x: x as i32, y: y as i32 }),
             None => {
@@ -544,23 +577,39 @@ impl Renderer {
         let turn = Transform::from_row(FRAC_1_SQRT_2, FRAC_1_SQRT_2, -FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0, 0.0);
         let turn = Transform::from_scale(s, s).pre_translate(tx, ty).pre_concat(turn).pre_translate(-tx, -ty);
         pm.fill_path(&rrect(square, POP_TAIL_RADIUS), &paint(p.pop, 1.0), FillRule::Winding, turn, None);
-        self.pick(reels, edit, s, pm);
+        self.pick(reels, edit, [1.0; 2], s, pm);
         self.flush(s, pm);
         let (ink, alpha) = if pop.is_default { (p.labels.time, RESET_OFF) } else { (lit(v, Hit::PopReset, p.labels.time, p.hover), 1.0) };
         let at = (POP_RESET.cx() - RESET_ICON / 2.0, (POP_RESET.y + RESET_ICON_Y - RESET_ICON / 2.0).round());
-        icons::draw(pm, Icon::Reset, at, RESET_ICON, false, ink, alpha, s);
+        icons::lay(pm, Icon::Reset, at, RESET_ICON, false, ink, alpha, s);
     }
 }
 
 /// The colour of a sign that rests in `rest`: under the pointer it goes to `hover`.
 fn lit(v: &Expanded, hit: Hit, rest: Rgb, hover: Rgb) -> Rgb {
-    if v.hover == Some(hit) { mix(rest, hover, v.hover_mix) } else { rest }
+    if v.hover == Some(hit) {
+        mix(rest, hover, v.hover_mix)
+    } else if v.lit == Some(hit) {
+        mix(rest, hover, v.lit_mix)
+    } else {
+        rest
+    }
+}
+
+/// What the things of a group keep of their light.
+fn keep(v: &Expanded, group: Group) -> f32 {
+    1.0 - (1.0 - DIMMED) * v.shade[group as usize].clamp(0.0, 1.0)
+}
+
+/// A share of `over`, of which so much is left.
+fn faded(share: u8, kept: f32) -> u8 {
+    (f32::from(share) * kept).round() as u8
 }
 
 /// The share of `over` that is the ground of a button of the row.
 fn button_bg(v: &Expanded, hit: Hit) -> u8 {
     if v.hover != Some(hit) {
-        BUTTON_BG
+        if v.lit == Some(hit) { between(BUTTON_BG, BUTTON_HOVER, v.lit_mix) } else { BUTTON_BG }
     } else if v.pressed {
         BUTTON_PRESSED
     } else {
@@ -583,10 +632,11 @@ fn over(pm: &mut Pixmap, r: Rect, share: u8, p: &Palette, s: f32) {
 
 /// The two timers: the shown one is filled, the other a ring in the colour of its state.
 fn dots(v: &Expanded, p: &Palette, s: f32, pm: &mut Pixmap) {
+    let kept = keep(v, Group::Labels);
     for (i, state) in v.dots.iter().enumerate() {
         let r = dot_mark(i);
         if i == v.shown {
-            fill_rrect(pm, r, r.w / 2.0, p.labels.dot_on, 1.0, s);
+            fill_rrect(pm, r, r.w / 2.0, p.labels.dot_on, kept, s);
             continue;
         }
         let ink = match state {
@@ -596,9 +646,37 @@ fn dots(v: &Expanded, p: &Palette, s: f32, pm: &mut Pixmap) {
         };
         if let Some(circle) = PathBuilder::from_circle(r.cx(), r.cy(), (r.w - DOT_RING) / 2.0) {
             let stroke = Stroke { width: DOT_RING, ..Stroke::default() };
-            pm.stroke_path(&circle, &paint(ink, 1.0), &stroke, Transform::from_scale(s, s), None);
+            pm.stroke_path(&circle, &paint(ink, kept), &stroke, Transform::from_scale(s, s), None);
         }
     }
+}
+
+/// The pointer that walks over the panel while the colour of what is under a pointer is chosen; `(x, y)` is the
+/// top left of its square.
+fn drawn_pointer(pm: &mut Pixmap, (x, y): (f32, f32), s: f32) {
+    // on a whole pixel, so that its thin outline stays sharp
+    let (x, y) = ((x * s).round() / s, (y * s).round() / s);
+    let Some(path) = icons::parse(POINTER) else { return };
+    let k = POINTER_SIZE / 24.0;
+    let stroke = Stroke { width: POINTER_OUTLINE, ..Stroke::default() };
+    // its shadow, in a picture of its own around it
+    let room = 3.0 * POINTER_SHADOW_SIGMA;
+    let (ox, oy) = (((x - room) * s).floor(), ((y - room) * s).floor());
+    let side = ((POINTER_SIZE + 2.0 * room) * s).ceil() as u32 + 1;
+    if let Some(mut under) = Pixmap::new(side, side) {
+        let at = Transform::from_row(s * k, 0.0, 0.0, s * k, x * s - ox, (y + POINTER_SHADOW_DY) * s - oy);
+        under.fill_path(&path, &paint(BLACK, 1.0), FillRule::Winding, at, None);
+        under.stroke_path(&path, &paint(BLACK, 1.0), &stroke, at, None);
+        let mut alpha: Vec<f32> = under.data().as_chunks::<4>().0.iter().map(|p| f32::from(p[3]) / 255.0).collect();
+        blur::gaussian(&mut alpha, side as usize, side as usize, POINTER_SHADOW_SIGMA * s);
+        for (p, a) in under.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(alpha) {
+            *p = [0, 0, 0, (a * POINTER_SHADOW_ALPHA * 255.0).round() as u8];
+        }
+        pm.draw_pixmap(ox as i32, oy as i32, under.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+    }
+    let at = Transform::from_scale(s, s).pre_translate(x, y).pre_scale(k, k);
+    pm.fill_path(&path, &paint([255; 3], 1.0), FillRule::Winding, at, None);
+    pm.stroke_path(&path, &paint(BLACK, 1.0), &stroke, at, None);
 }
 
 /// Takes what is drawn inside `r` back towards the empty card `under`, as if it had been drawn at `keep` of its

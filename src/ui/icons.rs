@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, LineCap, LineJoin, Path, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 
 use super::shapes::paint;
 use crate::consts::Rgb;
@@ -10,6 +10,9 @@ use crate::consts::Rgb;
 const GRID: f32 = 24.0;
 const STROKE: f32 = 1.7;
 const ARROW_STROKE: f32 = 1.4;
+const RUNNING_STROKE: f32 = 2.6;
+/// Room around a sign for its strokes, logical px.
+const APART: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -27,6 +30,14 @@ pub enum Icon {
     SoundLow,
     Sound,
     SoundOff,
+    /// The signs of the menu.
+    Show,
+    Tune,
+    Power,
+    /// The signs of the groups of colours: a part of a ring, and two that are only filled.
+    Running,
+    Triangle,
+    Cursor,
 }
 
 const SPEAKER: &str = "M4 9.5v5h3.5l4.5 4v-13l-4.5 4z";
@@ -46,11 +57,18 @@ fn data(icon: Icon) -> &'static [&'static str] {
         Icon::SoundLow => &[SPEAKER, "M15.5 9.2a4 4 0 0 1 0 5.6"],
         Icon::Sound => &[SPEAKER, "M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.5a7.8 7.8 0 0 1 0 11"],
         Icon::SoundOff => &[SPEAKER, "M16 9.5l5 5M21 9.5l-5 5"],
+        Icon::Show => &["M8 6h8a3.5 3.5 0 0 1 3.5 3.5v5a3.5 3.5 0 0 1-3.5 3.5H8a3.5 3.5 0 0 1-3.5-3.5v-5A3.5 3.5 0 0 1 8 6z", "M12 9.5V12l1.8 1.2"],
+        Icon::Tune => &["M4.5 8.5h6M15.5 8.5h4M4.5 15.5h4M13.5 15.5h6", "M10.5 8.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z", "M8.5 15.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0z"],
+        Icon::Power => &["M12 4.5V12", "M7.6 7.4a6.8 6.8 0 1 0 8.8 0"],
+        Icon::Running => &["M12 4a8 8 0 1 1-7.6 10.5"],
+        Icon::Triangle => &["M7 4.5v15l12.5-7.5z"],
+        Icon::Cursor => &["M6 3.5v16l4.2-3.9 2.7 5.6 2.6-1.2-2.7-5.5 5.7-.5z"],
     }
 }
 
-const ALL: [Icon; 12] = [
+const ALL: [Icon; 18] = [
     Icon::Play, Icon::Pause, Icon::Done, Icon::Reset, Icon::Pin, Icon::Bell, Icon::Stop, Icon::Note, Icon::Infinity, Icon::SoundLow, Icon::Sound, Icon::SoundOff,
+    Icon::Show, Icon::Tune, Icon::Power, Icon::Running, Icon::Triangle, Icon::Cursor,
 ];
 
 fn paths(icon: Icon) -> &'static [Path] {
@@ -62,15 +80,32 @@ fn paths(icon: Icon) -> &'static [Path] {
 /// Draws `icon` into the square with top left `(x, y)` and side `size`, all in logical px; `s` maps them to the pixmap.
 #[allow(clippy::too_many_arguments)]
 pub fn draw(pm: &mut Pixmap, icon: Icon, (x, y): (f32, f32), size: f32, filled: bool, rgb: Rgb, alpha: f32, s: f32) {
+    // a fill, its outline and several strokes lie on each other: faint ones are drawn apart, whole, and laid down at once
+    if alpha < 1.0 && (filled || paths(icon).len() > 1) {
+        let (ox, oy) = (((x - APART) * s).floor(), ((y - APART) * s).floor());
+        let side = ((size + 2.0 * APART) * s).ceil().max(1.0) as u32 + 1;
+        let Some(mut apart) = Pixmap::new(side, side) else { return };
+        lay(&mut apart, icon, (x - ox / s, y - oy / s), size, filled, rgb, 1.0, s);
+        let paint = PixmapPaint { opacity: alpha.clamp(0.0, 1.0), ..PixmapPaint::default() };
+        pm.draw_pixmap(ox as i32, oy as i32, apart.as_ref(), &paint, Transform::identity(), None);
+        return;
+    }
+    lay(pm, icon, (x, y), size, filled, rgb, alpha, s);
+}
+
+/// The same with every fill and stroke laid by itself: a sign that is faint of its own is darker where they meet.
+#[allow(clippy::too_many_arguments)]
+pub fn lay(pm: &mut Pixmap, icon: Icon, (x, y): (f32, f32), size: f32, filled: bool, rgb: Rgb, alpha: f32, s: f32) {
     let k = size / GRID;
     let transform = Transform::from_scale(s, s).pre_translate(x, y).pre_scale(k, k);
-    let stroke = Stroke { width: STROKE, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
+    let width = if icon == Icon::Running { RUNNING_STROKE } else { STROKE };
+    let stroke = Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
     let ink = paint(rgb, alpha);
     for path in paths(icon) {
         if filled {
             pm.fill_path(path, &ink, FillRule::Winding, transform, None);
         }
-        if !(filled && icon == Icon::Stop) {
+        if !(filled && matches!(icon, Icon::Stop | Icon::Triangle | Icon::Cursor)) {
             pm.stroke_path(path, &ink, &stroke, transform, None);
         }
     }
@@ -160,7 +195,7 @@ impl Scan<'_> {
 }
 
 /// Path data with M, L, H, V, C, A, Z in both cases; a command may be followed by several sets of numbers.
-fn parse(d: &str) -> Option<Path> {
+pub(super) fn parse(d: &str) -> Option<Path> {
     let mut sc = Scan { s: d.as_bytes(), i: 0 };
     let mut b = PathBuilder::new();
     let (mut x, mut y, mut sx, mut sy) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);

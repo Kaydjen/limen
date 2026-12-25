@@ -2,7 +2,7 @@
 
 use super::{Shell, now_ms};
 use super::ground::HOLD_MS;
-use crate::app::{Card, Effect, Event};
+use crate::app::{Card, Effect, Event, KeyboardFor};
 use crate::panel::Vis;
 use crate::platform::windows::{keyboard, system};
 
@@ -18,7 +18,10 @@ struct Batch {
     show: Option<(Card, bool)>,
     hide: bool,
     redraw: bool,
-    take_keys: bool,
+    take_keys: Option<KeyboardFor>,
+    recolour: bool,
+    read_autostart: bool,
+    toggle_autostart: bool,
 }
 
 impl Shell {
@@ -29,6 +32,12 @@ impl Shell {
             self.collect(fx, &mut batch);
         }
         self.apply(&batch, now);
+        if batch.toggle_autostart {
+            let _ = if system::autostart_enabled() { system::autostart_remove() } else { system::autostart_set() };
+        }
+        if batch.read_autostart || batch.toggle_autostart {
+            self.feed(Event::Autostart(system::autostart_enabled()), now);
+        }
     }
 
     fn collect(&mut self, fx: Effect, batch: &mut Batch) {
@@ -43,9 +52,9 @@ impl Shell {
             Effect::Test { volume, nonstop } => self.sound.test(u32::from(volume), nonstop),
             Effect::StopTest => self.sound.stop_test(),
             Effect::Level(volume) => self.sound.set_test_level(u32::from(volume)),
-            Effect::TakeKeyboard => batch.take_keys = true,
+            Effect::TakeKeyboard(of) => batch.take_keys = Some(of),
             Effect::GiveKeyboard { return_focus } => {
-                batch.take_keys = false;
+                batch.take_keys = None;
                 if return_focus {
                     keyboard::give_back();
                 } else {
@@ -56,17 +65,34 @@ impl Shell {
             }
             Effect::Save => self.dirty = true,
             Effect::KeepAwake(on) => system::keep_awake(on),
+            Effect::Recolour => batch.recolour = true,
+            Effect::ReadAutostart => batch.read_autostart = true,
+            Effect::ToggleAutostart => batch.toggle_autostart = true,
+            Effect::EndDrag => self.end_drag(),
+            Effect::Quit => self.quit = true,
         }
     }
 
     fn apply(&mut self, batch: &Batch, now: i64) {
         self.cards.set_edge(self.app.place().edge);
+        if batch.recolour {
+            let palette = self.app.look().palette(self.windows_colour);
+            self.cards.set_palette(palette);
+            self.ground.set_palette(palette);
+            self.tip = None;
+        }
+        // the card and the menu follow once a frame, whatever becomes of the panel
+        self.popups.due |= batch.redraw || batch.recolour || batch.hide;
         if self.game() {
             return;
         }
         if batch.hide {
             self.held = None;
             self.cards.hide(now);
+            // a menu keeps the keyboard it asked for
+            if batch.take_keys == Some(KeyboardFor::Menu) {
+                self.take_keyboard(KeyboardFor::Menu, now);
+            }
             return;
         }
         if let Some((card, from_edge)) = batch.show {
@@ -75,8 +101,8 @@ impl Shell {
             // drawn once a frame, however many events ask for it
             self.redraw_due = true;
         }
-        if batch.take_keys && self.held.is_none() {
-            self.take_keyboard(now);
+        if let Some(of) = batch.take_keys.filter(|_| self.held.is_none()) {
+            self.take_keyboard(of, now);
         }
     }
 
@@ -140,11 +166,24 @@ impl Shell {
         }
     }
 
-    fn take_keyboard(&mut self, now: i64) {
+    fn take_keyboard(&mut self, of: KeyboardFor, now: i64) {
+        // the menu has to be on the screen before it can have the keyboard
+        if of == KeyboardFor::Menu {
+            self.sync_popups(now);
+        }
         self.cards.tick(now);
-        let ok = self.cards.expanded_layer().is_some_and(keyboard::take);
-        if !ok {
-            self.feed(Event::FocusLost, now);
+        match of {
+            KeyboardFor::Panel => {
+                if !self.cards.expanded_layer().is_some_and(keyboard::take) {
+                    self.feed(Event::FocusLost, now);
+                }
+            }
+            // a menu that is refused the keyboard stays: a press outside still closes it
+            KeyboardFor::Menu => {
+                if let Some(layer) = self.cards.menu_layer() {
+                    keyboard::take(layer);
+                }
+            }
         }
     }
 }

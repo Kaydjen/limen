@@ -7,8 +7,10 @@ mod halo;
 mod icons;
 mod label;
 pub(crate) mod layout;
+mod menu;
 mod preview;
 mod rounds;
+mod settings;
 pub(crate) mod shapes;
 mod text;
 mod tips;
@@ -20,9 +22,10 @@ use text::Fonts;
 use crate::look::Palette;
 
 pub use ab_glyph::InvalidFont;
-pub use extras::{SHADOW_MARGIN, shadow, tray_icon};
+pub use extras::{SHADOW_MARGIN, menu_shadow, shadow, tray_icon};
 pub use label::TIP_MARGIN;
-pub use layout::{button, hit_expanded, hit_preview};
+pub use layout::{button, group_at, hit_expanded, hit_preview, row_hits};
+pub use settings::{along, hit_settings};
 pub use tips::{place as place_tip, text as tip_text};
 
 /// Room (logical px) around the Preview card for the halo, which fades out about 24 px from the digits.
@@ -87,6 +90,7 @@ mod tests {
     use crate::arc::Arc;
     use crate::consts::*;
     use crate::geometry::Rect as Area;
+    use crate::look::{Choice, Group, Line};
     use crate::view::*;
 
     fn renderer() -> Option<Renderer> {
@@ -117,7 +121,7 @@ mod tests {
 
     fn expanded(main: Main) -> Expanded {
         let sound = Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 0.0, open: false };
-        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0 }
+        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0, hot: None, shade: [0.0; 7], lit: None, lit_mix: 0.0, ghost: None }
     }
 
     fn ring() -> Expanded {
@@ -156,6 +160,66 @@ mod tests {
                 r.clear_cache();
                 assert!(a.data() == card(&mut r, &v, s).data(), "kept parts change nothing");
             }
+        }
+    }
+
+    #[test]
+    fn the_card_of_the_settings_and_the_menu_are_drawn_and_nothing_of_them_is_kept() {
+        let Some(mut r) = renderer() else { return };
+        let rect = Area { x: 0.0, y: 0.0, w: SET_W, h: SET_H };
+        for tab in [Tab::Themes, Tab::Group(Group::Arc)] {
+            let lines = [Line::Hue, Line::Strength, Line::Glass].map(|line| SetLine { line, at: 0.5, rest: false }).to_vec();
+            let v = Settings {
+                rect,
+                right: true,
+                tab,
+                name: tab,
+                same: Some(true),
+                faint: [true; 7],
+                ground: Face::Wheel,
+                themes: vec![[[0, 0, 0], [255, 0, 0], [255, 255, 255]]; 6],
+                ring: 5,
+                swatches: vec![(Choice::Windows, Face::Colour([0, 120, 215])), (Choice::Own, Face::Wheel)],
+                chosen: Some(Choice::Own),
+                lines,
+                hue: 0,
+                games: true,
+                autostart: false,
+                hover: Some(SetHit::Theme(0)),
+                held: None,
+            };
+            for s in [1.0f32, 2.25] {
+                let mut pm = Pixmap::new((SET_W * s).round() as u32, (SET_H * s).round() as u32).unwrap();
+                r.draw_settings(&v, s, &mut pm);
+                assert_eq!(pm.pixel(0, 0).unwrap().alpha(), 0, "the round corner stays clear");
+                assert_eq!(pm.pixel((4.0 * s) as u32, (150.0 * s) as u32).unwrap().alpha(), 255);
+                let first = pm.data().to_vec();
+                r.clear_cache();
+                assert!(r.card.is_none() && r.layers.is_empty() && r.pop_shadow.is_none() && r.round_shadow.is_none());
+                r.draw_settings(&v, s, &mut pm);
+                assert!(first == pm.data(), "kept parts change nothing");
+            }
+        }
+        let rows = [MenuItem::Show, MenuItem::Pin, MenuItem::Settings, MenuItem::Quit];
+        let at = |i: usize| Area { x: 8.0, y: 8.0 + 32.0 * i as f32, w: 132.0, h: 32.0 };
+        let v = Menu { rect: Area { x: 0.0, y: 0.0, w: MENU_W, h: 144.0 }, rows: rows.into_iter().enumerate().map(|(i, item)| (item, at(i))).collect(), pinned: true, hover: Some(MenuItem::Quit) };
+        let mut pm = Pixmap::new(MENU_W as u32, 144).unwrap();
+        r.draw_menu(&v, 1.0, &mut pm);
+        assert_eq!((pm.pixel(0, 0).unwrap().alpha(), pm.pixel(74, 2).unwrap().alpha()), (0, 255));
+    }
+
+    #[test]
+    fn a_dimmed_group_loses_its_light_and_the_drawn_pointer_lies_on_top() {
+        let Some(mut r) = renderer() else { return };
+        let brightest = |pm: &Pixmap, y: std::ops::Range<u32>| y.flat_map(|y| (0..216).map(move |x| (x, y))).map(|(x, y)| pm.pixel(x, y).unwrap().red()).max().unwrap();
+        for plain in [ring(), pick(Some("14:44"), None)] {
+            let mut dim = plain.clone();
+            dim.shade = [1.0; 7];
+            let (a, b) = (card(&mut r, &plain, 1.0), card(&mut r, &dim, 1.0));
+            assert!(brightest(&b, 60..200) < brightest(&a, 60..200) / 4);
+            let mut pointed = plain.clone();
+            pointed.ghost = Some((100.0, 100.0));
+            assert_eq!(card(&mut r, &pointed, 1.0).pixel(108, 110).unwrap().red(), 255);
         }
     }
 

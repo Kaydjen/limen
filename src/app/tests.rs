@@ -47,7 +47,8 @@ fn click(a: &mut App, hit: Hit, now: i64) -> Vec<Effect> {
 }
 
 fn right(a: &mut App, hit: Hit, now: i64) -> Vec<Effect> {
-    a.event(Event::RightClick(hit), now)
+    let area = Rect { x: 0.0, y: 0.0, w: 1707.0, h: 960.0 };
+    a.event(Event::RightClick { hit, spot: Spot { at: IN_EXPANDED, area } }, now)
 }
 
 fn hover(a: &mut App, hit: Option<Hit>, now: i64) -> Vec<Effect> {
@@ -250,7 +251,7 @@ fn typing_takes_the_keyboard_and_enter_starts() {
     let mut a = app();
     let t = open_expanded(&mut a);
     let fx = click(&mut a, Hit::Reel(Col::Minutes, 0), t + 400);
-    assert!(fx.contains(&Effect::TakeKeyboard));
+    assert!(fx.contains(&Effect::TakeKeyboard(KeyboardFor::Panel)));
     for k in [Key::Digit(9), Key::Digit(0)] {
         a.event(Event::Key(k), t + 500);
     }
@@ -433,11 +434,15 @@ fn an_exclusive_game_tells_the_sound_rules_before_the_panel() {
 #[test]
 fn the_games_setting_is_saved_and_a_click_saves_the_mode() {
     let mut a = app();
-    let fx = a.event(Event::SetGamesOnce(false), 5);
-    assert!(!a.state().games_once);
-    assert!(fx.contains(&Effect::Save));
     let t = open_expanded(&mut a);
     let fx = click(&mut a, Hit::Round(Round::Mode), t + 400);
+    assert!(fx.contains(&Effect::Save));
+    // the tick of the settings card
+    let spot = Spot { at: (1500.0, 900.0), area: crate::geometry::Rect { x: 0.0, y: 0.0, w: 1707.0, h: 920.0 } };
+    a.event(Event::TrayMenu(spot), t + 450);
+    a.event(Event::MenuClick(MenuItem::Settings), t + 450);
+    let fx = a.event(Event::SettingsClick(crate::view::SetHit::Games), t + 450);
+    assert!(!a.state().games_once);
     assert!(fx.contains(&Effect::Save));
     let text = a.saved(t + 500, WALL + 500).to_text();
     assert!(text.contains("main_nonstop = true") && text.contains("second_nonstop = false") && text.contains("games_once = false"));
@@ -1454,7 +1459,10 @@ fn a_tip_goes_when_the_button_under_a_still_pointer_changes_its_words() {
     let (mut a, t) = opened();
     hover(&mut a, Some(Hit::Pin), t);
     a.event(Event::Tick, t + TIP_DELAY_MS);
-    a.event(Event::SetPinned(true), t + 500);
+    // as a change that no press of this pointer made
+    let mut fx = Vec::new();
+    a.dispatch(Msg::Pin(true), t + 500, &mut fx);
+    a.settle(t + 500, &mut fx);
     assert_eq!(a.tip(), None);
     a.event(Event::Tick, t + 2000);
     assert_eq!(a.tip(), None);
@@ -1505,9 +1513,9 @@ fn a_round_button_that_is_out_has_a_tip() {
 fn only_typing_in_the_window_takes_the_keyboard() {
     let (mut a, t) = opened();
     let fx = right(&mut a, Hit::Preset(0), t);
-    assert!(!fx.contains(&Effect::TakeKeyboard));
+    assert!(!fx.contains(&Effect::TakeKeyboard(KeyboardFor::Panel)));
     let fx = click(&mut a, Hit::Reel(Col::Minutes, 0), t + 10);
-    assert!(fx.contains(&Effect::TakeKeyboard));
+    assert!(fx.contains(&Effect::TakeKeyboard(KeyboardFor::Panel)));
 }
 
 #[test]

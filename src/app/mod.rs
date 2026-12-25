@@ -2,10 +2,14 @@
 //! `Event`, the app answers with `Effect`s, and draws from `preview`, `expanded` and `rounds`.
 //! All times are ms on one monotonic clock; positions are logical px of the monitor.
 
+mod menu;
 mod motion;
 mod presets;
 mod rounds;
 mod saved;
+mod settings;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod tests;
 mod tip;
@@ -13,11 +17,11 @@ mod tip;
 use crate::consts::*;
 use crate::core::{self, Countdown, Id, Kind, Msg, Repeat, State};
 use crate::geometry::{self, Place, Rect, Screen, Size};
-use crate::look::Look;
+use crate::look::{self, Look};
 use crate::panel::{Ctx, PanelSM};
 use crate::picker::{self, Key, Out, Picker};
 use crate::ui;
-use crate::view::{self, Col, Hit, Ink, Main, RingKind};
+use crate::view::{self, Col, Hit, Ink, Main, RingKind, SetHit};
 
 use motion::{Notch, Tween};
 use presets::Presets;
@@ -26,6 +30,8 @@ use saved::{load_countdown, save_countdown};
 use tip::{TipTimer, Words};
 
 pub use crate::panel::Vis;
+pub use menu::{MenuItem, Spot, menu_rect};
+pub use settings::{CardPlace, card_place, sample_place};
 pub use saved::{Saved, SavedCd};
 
 const DAY_MS: i64 = 86_400_000;
@@ -64,8 +70,6 @@ pub enum Event {
     Call,
     /// The global hotkey toggles the panel between hidden and shown.
     Toggle,
-    SetPinned(bool),
-    SetGamesOnce(bool),
     /// The user drags the panel by hand.
     PanelDragged(bool),
     /// The Preview rectangle where the drag ended.
@@ -74,8 +78,30 @@ pub enum Event {
     Animate(f32),
     /// What the pointer is over on the card or on a round button.
     Hover(Option<Hit>),
-    /// The right button came up over what it went down on.
-    RightClick(Hit),
+    /// The right button went down, on something of ours or on the tray icon.
+    RightPress,
+    /// The right button came up over what it went down on; `spot` says where a menu would stand.
+    RightClick { hit: Hit, spot: Spot },
+    /// The tray icon was clicked with the right button.
+    TrayMenu(Spot),
+    MenuHover(Option<MenuItem>),
+    MenuClick(MenuItem),
+    /// What the pointer is over on the settings card; `None` = it left the card.
+    SettingsHover(Option<SetHit>),
+    /// The left button went down on the card; `along` is the place on a line, 0 at its left end and 1 at its right.
+    SettingsPress { hit: SetHit, along: f32 },
+    /// The pointer moved while the button that went down on a line is held.
+    SettingsDrag { along: f32 },
+    SettingsRelease,
+    SettingsClick(SetHit),
+    /// Notches, as in `Wheel`.
+    SettingsWheel(SetHit, f32),
+    /// Whether the system starts the program with itself.
+    Autostart(bool),
+    /// The accent colour of the system, at the start and when it changes; `None` = it cannot be read.
+    WindowsColour(Option<Rgb>),
+    /// The PC is locked or goes to sleep, or the display goes off.
+    Suspend,
     /// The system shows clock times with 12 hours or with 24.
     TimeFormat { h12: bool },
 }
@@ -94,11 +120,27 @@ pub enum Effect {
     StopTest,
     /// A sounding test goes on at this level.
     Level(u8),
-    TakeKeyboard,
+    TakeKeyboard(KeyboardFor),
     /// `return_focus` is false when the user clicked into another window.
     GiveKeyboard { return_focus: bool },
     Save,
     KeepAwake(bool),
+    /// The colours changed: `look` says which are worn now.
+    Recolour,
+    /// The settings were opened: `Autostart` is to be answered.
+    ReadAutostart,
+    /// Turn starting with the system on or off, then answer with `Autostart`.
+    ToggleAutostart,
+    /// A drag of the panel or of a line ends without its release.
+    EndDrag,
+    Quit,
+}
+
+/// Which window of ours the keyboard is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyboardFor {
+    Panel,
+    Menu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,6 +179,7 @@ struct Persisted {
     pinned: bool,
     place: Place,
     presets: [i64; 3],
+    look: Look,
 }
 
 /// Switching the countdown by resting the pointer on its dot.
@@ -189,8 +232,16 @@ pub struct App {
     boot_waiting: bool,
     boot_rang: Vec<Id>,
     keep_awake: bool,
-    keyboard: bool,
+    keyboard: Option<KeyboardFor>,
     return_focus: bool,
+    menu: Option<menu::Open>,
+    /// The latest press of the right button closed a menu, so its release opens none.
+    press_closed_menu: bool,
+    /// When the menu lost the focus.
+    menu_lost_at: Option<i64>,
+    settings: Option<settings::Settings>,
+    /// The accent colour of the system.
+    windows: Option<Rgb>,
     dirty: bool,
 }
 
@@ -292,15 +343,20 @@ impl App {
             boot_waiting,
             boot_rang,
             keep_awake: false,
-            keyboard: false,
+            keyboard: None,
             return_focus: true,
+            menu: None,
+            press_closed_menu: false,
+            menu_lost_at: None,
+            settings: None,
+            windows: None,
             dirty: false,
         }
     }
 
-    /// What the panel's colours are chosen to be.
+    /// The colours that are worn: the chosen ones, or what the settings try under the pointer.
     pub fn look(&self) -> &Look {
-        &self.look
+        self.settings.as_ref().and_then(|s| s.tried.as_ref()).unwrap_or(&self.look)
     }
 
     pub fn saved(&self, now: i64, wall_ms: i64) -> Saved {
@@ -315,7 +371,7 @@ impl App {
             nonstop: self.core.nonstop,
             games_once: self.core.games_once,
             presets: self.presets.kept(),
-            look: self.look,
+            look: self.kept_look(),
         }
     }
 
@@ -350,6 +406,7 @@ impl App {
             || self.presets.moving(now)
             || self.hover_mix.moving(now)
             || self.turned.is_some_and(|(_, _, t)| t.moving(now))
+            || self.settings_tweens().any(|t| t.moving(now))
     }
 
     /// The button whose tip is to be shown now.
@@ -389,10 +446,19 @@ impl App {
     }
 
     pub fn expanded(&self, local_ms_of_day: i64, now: i64) -> view::Expanded {
-        let c = self.core.get(self.view);
+        let c = self.shown_countdown(now);
         let shown = self.sm.vis == Vis::Expanded;
+        let main = self.main_view(&c, local_ms_of_day, now);
+        let hot = self.hot_group(matches!(main, Main::Pick { .. }));
+        let lit = self.walked(&main, now);
+        let (shade, lit_mix, ghost) = self.settings_picture(lit, now);
         view::Expanded {
-            main: self.main_view(c, local_ms_of_day, now),
+            hot,
+            shade,
+            lit,
+            lit_mix,
+            ghost,
+            main,
             sound: self.sound(now),
             mirrored: self.arc().mirrored,
             dots: Id::ALL.map(|i| match self.core.get(i).kind {
@@ -427,13 +493,15 @@ impl App {
                 text: e.text.clone(),
                 caret: (now - self.caret_from).rem_euclid(2 * CARET_HALF_MS) < CARET_HALF_MS,
             });
+            // a stand-in shows the time of the last start, the reels of the picker are not its own
+            let stood = self.stands_in();
             let secs = self.start_secs();
             return Main::Pick {
-                reels: self.picker.reels(),
+                reels: if stood { picker::parts(c.armed).map(|v| v as f32) } else { self.picker.reels() },
                 edit,
                 rings_at: (secs > 0).then(|| clock(local_ms_of_day + secs * 1000, self.h12, true)),
                 presets: self.presets.faces(),
-                pop: self.presets.pop(now),
+                pop: if stood { None } else { self.presets.pop(now) },
             };
         }
         let kind = match c.kind {
@@ -499,6 +567,8 @@ impl App {
         at.extend(self.turned.and_then(|(_, _, t)| t.end(now)));
         at.extend(self.dots.waiting.map(|(_, since)| since + DOT_MS));
         at.extend(self.tip.due());
+        at.extend(self.walk_wake(now));
+        at.extend(self.settings_tweens().filter_map(|t| t.end(now)));
         at.extend(self.test_until);
         if self.sm.vis == Vis::Expanded && self.picker.editing().is_some() {
             let phase = (now - self.caret_from).rem_euclid(2 * CARET_HALF_MS) % CARET_HALF_MS;
@@ -512,11 +582,16 @@ impl App {
         // how far ahead of the clock the shown time is
         let ahead = match self.sm.vis {
             Vis::Preview if self.lines() == 0 => 0,
-            Vis::Expanded => match self.core.get(self.view) {
-                c if c.kind == Kind::Idle && self.start_secs() > 0 => self.start_secs() * 1000,
-                c if c.kind == Kind::Paused => c.left_ms,
-                _ => return None,
-            },
+            Vis::Expanded => {
+                let c = self.shown_countdown(now);
+                match c.kind {
+                    Kind::Idle if self.start_secs() > 0 => self.start_secs() * 1000,
+                    Kind::Paused => c.left_ms,
+                    // a countdown that only stands in does not get nearer to its end
+                    Kind::Running if self.stands_in() => c.deadline - now,
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         Some(now + 60_000 - (now + self.wall_offset + ahead).rem_euclid(60_000))
@@ -534,8 +609,8 @@ impl App {
             blocked: self.front.blocked,
             exclusive: self.front.exclusive,
             covered: self.front.covered,
-            typing: self.picker.editing().is_some() || self.picker.dragging() || self.panel_drag,
-            beside: self.rounds.open && self.holds_rounds(),
+            typing: self.picker.editing().is_some() || self.picker.dragging() || self.panel_drag || self.settings.is_some() || self.menu.is_some(),
+            beside: self.rounds.open && self.holds_rounds() || self.holds_settings(),
             edge: geometry::edge_strip(&self.place, self.screen),
             strip: geometry::strip(&self.place, self.screen),
             preview_region: geometry::region(&self.place, pv, self.screen),
@@ -545,7 +620,12 @@ impl App {
 
     fn persisted(&self) -> Persisted {
         let c = &self.core;
-        Persisted { cd: c.cd.clone(), vol: c.vol, muted: c.muted, nonstop: c.nonstop, games_once: c.games_once, pinned: c.pinned, place: self.place, presets: self.presets.kept() }
+        Persisted { cd: c.cd.clone(), vol: c.vol, muted: c.muted, nonstop: c.nonstop, games_once: c.games_once, pinned: c.pinned, place: self.place, presets: self.presets.kept(), look: self.kept_look() }
+    }
+
+    /// The chosen colours, as long as a line is dragged the ones from before it: they are written on release.
+    fn kept_look(&self) -> Look {
+        self.settings.as_ref().and_then(|s| s.held).map_or(self.look, |(_, before)| before)
     }
 
     fn armed(&self) -> i64 {
@@ -560,6 +640,7 @@ impl App {
     pub fn event(&mut self, ev: Event, now: i64) -> Vec<Effect> {
         let mut fx = Vec::new();
         let before = self.persisted();
+        let colours = (*self.look(), self.windows);
         let was_visible = self.sm.vis != Vis::Hidden;
         self.return_focus = true;
         // what was moving gets one more frame, the one at its end
@@ -569,6 +650,10 @@ impl App {
         self.handle(ev, now, &mut fx);
         self.panel(now, &mut fx, |sm, c, now| sm.reeval(c, now));
         self.settle(now, &mut fx);
+        if colours != (*self.look(), self.windows) {
+            fx.push(Effect::Recolour);
+            self.dirty = true;
+        }
         self.finish(ev, before, was_visible, &mut fx);
         fx
     }
@@ -580,6 +665,7 @@ impl App {
             self.dirty = true;
             self.panel(now, fx, |sm, c, now| sm.reeval(c, now));
         }
+        self.settings_motion(now);
         let before = self.tip.shown();
         let words = self.words(self.tip.hover(), now);
         self.tip.step(words, now);
@@ -590,7 +676,8 @@ impl App {
 
     /// The words of the tip of a button that is on the screen.
     fn words(&self, hit: Option<Hit>, now: i64) -> Words {
-        let hit = hit?;
+        // the panel is a picture while the settings are open, and a menu is above it
+        let hit = hit.filter(|_| self.settings.is_none() && self.menu.is_none())?;
         let v = self.expanded(0, now);
         ui::button(&v, &self.arc(), hit)?;
         ui::tip_text(hit, &v)
@@ -636,10 +723,19 @@ impl App {
         if self.idle() {
             self.picker.sync(self.value());
         }
-        let typing = self.picker.editing().is_some();
-        if typing != self.keyboard {
-            self.keyboard = typing;
-            fx.push(if typing { Effect::TakeKeyboard } else { Effect::GiveKeyboard { return_focus: self.return_focus } });
+        let wanted = if self.menu.is_some() {
+            Some(KeyboardFor::Menu)
+        } else if self.picker.editing().is_some() || self.settings.as_ref().is_some_and(|s| !s.away) {
+            Some(KeyboardFor::Panel)
+        } else {
+            None
+        };
+        if wanted != self.keyboard {
+            self.keyboard = wanted;
+            fx.push(match wanted {
+                Some(window) => Effect::TakeKeyboard(window),
+                None => Effect::GiveKeyboard { return_focus: self.return_focus },
+            });
         }
         if self.persisted() != before && !fx.contains(&Effect::Save) {
             fx.push(Effect::Save);
@@ -714,6 +810,7 @@ impl App {
         if self.sm.vis == Vis::Expanded {
             return;
         }
+        self.close_settings(fx);
         // Typing and a changed preset are kept on leaving; a finished countdown that was seen and left is dismissed.
         self.close_preset(now, fx);
         self.presets.vanish();
@@ -776,6 +873,8 @@ impl App {
             Event::Pointer { pos, buttons } => self.on_pointer(pos, buttons, now, fx),
             Event::Press(hit) => {
                 self.tip.dismiss(now);
+                self.close_menu();
+                self.come_back();
                 self.on_press(hit);
             }
             Event::Click(hit) => {
@@ -787,9 +886,34 @@ impl App {
                     Vis::Hidden => {}
                 }
             }
-            Event::RightClick(hit) => {
+            Event::RightPress => self.right_press(now),
+            Event::RightClick { hit, spot } => {
+                self.come_back();
                 self.tip.dismiss(now);
-                self.right_click(hit, now, fx);
+                let closed = std::mem::take(&mut self.press_closed_menu);
+                self.right_click(hit, spot, closed, now, fx);
+            }
+            Event::TrayMenu(spot) => {
+                if !std::mem::take(&mut self.press_closed_menu) && !self.front.exclusive {
+                    self.open_menu(spot, now);
+                }
+            }
+            Event::MenuHover(item) => self.hover_menu(item),
+            Event::MenuClick(item) => self.click_menu(item, now, fx),
+            Event::SettingsHover(hit) => self.hover_settings(hit),
+            Event::SettingsPress { hit, along } => {
+                self.close_menu();
+                self.press_settings(hit, along);
+            }
+            Event::SettingsDrag { along } => self.drag_settings(along),
+            Event::SettingsRelease => self.release_settings(),
+            Event::SettingsClick(hit) => self.click_settings(hit, now, fx),
+            Event::SettingsWheel(hit, notches) => self.wheel_settings(hit, notches),
+            Event::Autostart(on) => self.set_autostart(on),
+            Event::WindowsColour(colour) => self.windows = colour,
+            Event::Suspend => {
+                self.close_menu();
+                self.close_settings(fx);
             }
             Event::Wheel(hit, notches) => {
                 self.tip.dismiss(now);
@@ -806,7 +930,29 @@ impl App {
             Event::OutsidePress => {
                 self.return_focus = false;
                 self.pressed = false;
-                self.panel(now, fx, |sm, c, now| sm.on_down(c, now));
+                // the press may be the right button's, whose own news comes a moment later
+                if self.close_menu() {
+                    self.menu_lost_at = Some(now);
+                }
+                if !self.on_sample() {
+                    // a click outside ends the settings and then does to the panel what it always does; the
+                    // strip between the panel and the edge of the screen is not outside
+                    let c = self.ctx();
+                    if !self.sm.in_region(&c) {
+                        self.close_settings(fx);
+                    }
+                    self.panel(now, fx, |sm, c, now| sm.on_down(c, now));
+                }
+            }
+            Event::Key(key) if self.menu.is_some() => {
+                if key == Key::Escape {
+                    self.close_menu();
+                }
+            }
+            Event::Key(key) if self.settings.is_some() => {
+                if key == Key::Escape {
+                    self.close_settings(fx);
+                }
             }
             Event::Key(key) => {
                 let (used, outs) = self.picker.key(key, self.idle(), self.value());
@@ -820,6 +966,10 @@ impl App {
                 self.return_focus = false;
                 self.pressed = false;
                 self.buttons = false;
+                if self.close_menu() {
+                    self.menu_lost_at = Some(now);
+                }
+                self.leave_settings(fx);
                 let dropped = self.picker.drop_drag(self.view, self.value(), now);
                 self.apply(dropped, now, fx);
                 let outs = self.picker.commit(self.value());
@@ -833,11 +983,21 @@ impl App {
             Event::Hover(h) => self.on_hover(h, now),
             Event::Front { blocked, exclusive, covered } => {
                 self.front = Front { blocked, exclusive, covered };
+                if exclusive {
+                    self.close_menu();
+                    self.close_settings(fx);
+                }
                 // the sound rules know about a game before the panel reacts to it
                 self.dispatch(Msg::Game(exclusive), now, fx);
                 self.panel(now, fx, |sm, c, now| sm.on_front(c, now));
             }
-            Event::Screen { w, h } => self.screen = Screen { w, h },
+            Event::Screen { w, h } => {
+                // a drag to another monitor keeps the settings, a change of the display ends them
+                if !self.panel_drag {
+                    self.close_settings(fx);
+                }
+                self.screen = Screen { w, h };
+            }
             Event::Clock { wall_ms } => {
                 self.wall_offset = wall_ms - now;
                 self.dirty = true;
@@ -847,11 +1007,10 @@ impl App {
             Event::Toggle => self.panel(now, fx, |sm, c, now| {
                 if sm.vis == Vis::Hidden { sm.call(c, now) } else { sm.close(c, now) }
             }),
-            Event::SetPinned(on) => self.dispatch(Msg::Pin(on), now, fx),
-            Event::SetGamesOnce(on) => self.dispatch(Msg::GamesOnce(on), now, fx),
             Event::PanelDragged(active) => {
                 self.panel_drag = active;
                 if active {
+                    self.come_back();
                     self.tip.dismiss(now);
                     self.dots.waiting = None;
                 }
@@ -879,7 +1038,7 @@ impl App {
         self.hover = h;
         let words = self.words(h, now);
         self.tip.over(h, words, now);
-        let free = self.dots.armed && !self.buttons && !self.picker.dragging() && !self.panel_drag;
+        let free = self.settings.is_none() && self.dots.armed && !self.buttons && !self.picker.dragging() && !self.panel_drag;
         self.dots.waiting = match h {
             Some(Hit::Dot(i)) if free => self.dots.waiting.filter(|(d, _)| *d == i).or(Some((i, now))),
             _ => None,
@@ -900,7 +1059,7 @@ impl App {
 
     fn on_press(&mut self, hit: Hit) {
         self.pressed = true;
-        if let (Vis::Expanded, Hit::Reel(col, _)) = (self.sm.vis, hit) {
+        if let (Vis::Expanded, Hit::Reel(col, _), None) = (self.sm.vis, hit, &self.settings) {
             self.picker.press(col);
         }
     }
@@ -911,6 +1070,9 @@ impl App {
     }
 
     fn on_drag(&mut self, col: Col, dy: f32, done: bool, now: i64, fx: &mut Vec<Effect>) {
+        if self.settings.is_some() {
+            return;
+        }
         if done {
             self.drop_drag(now, fx);
             return;
@@ -934,6 +1096,10 @@ impl App {
             return;
         }
         let (id, window) = (self.view, self.presets.window.is_some());
+        // what stands in for the countdown is not turned; the rest turns as ever
+        if self.stands_in() && !matches!(hit, Hit::Level | Hit::Round(_)) {
+            return;
+        }
         match hit {
             Hit::Level | Hit::Round(_) => {
                 if let Some(dir) = self.level_turn.add(notches) {
@@ -1011,6 +1177,12 @@ impl App {
     }
 
     fn click_expanded(&mut self, hit: Hit, now: i64, fx: &mut Vec<Effect>) {
+        if self.settings.is_some() {
+            if now >= self.guard_until {
+                self.dispatch(Msg::Hush, now, fx);
+            }
+            return self.choose_from_panel(now);
+        }
         // A click anywhere but in the window of a preset closes it and then does its own work.
         if !matches!(hit, Hit::Pop | Hit::PopReset | Hit::Reel(..)) {
             self.close_preset(now, fx);
@@ -1057,16 +1229,26 @@ impl App {
         self.dispatch(msg, now, fx);
     }
 
-    /// Opens or closes the window of a preset.
-    fn right_click(&mut self, hit: Hit, now: i64, fx: &mut Vec<Effect>) {
-        if self.sm.vis != Vis::Expanded || now < self.guard_until {
+    /// Opens or closes the window of a preset; on the rest of both cards it asks for the menu.
+    fn right_click(&mut self, hit: Hit, spot: Spot, menu_closed: bool, now: i64, fx: &mut Vec<Effect>) {
+        if self.sm.vis == Vis::Hidden || now < self.guard_until {
+            return;
+        }
+        if self.sm.vis == Vis::Preview {
+            if !menu_closed {
+                self.open_menu(spot, now);
+            }
             return;
         }
         let open = self.presets.window.map(|w| w.preset);
+        let picture = self.settings.is_some();
         match hit {
             Hit::Pop | Hit::PopReset | Hit::Reel(..) if open.is_some() => {}
-            Hit::Preset(i) if open != Some(i) => self.open_preset(i, now, fx),
-            _ => self.close_preset(now, fx),
+            Hit::Preset(i) if open != Some(i) && !picture => self.open_preset(i, now, fx),
+            _ if open.is_some() => self.close_preset(now, fx),
+            Hit::Reel(..) | Hit::Round(_) => {}
+            _ if !menu_closed => self.open_menu(spot, now),
+            _ => {}
         }
     }
 

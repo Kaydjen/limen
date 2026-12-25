@@ -1,7 +1,9 @@
 //! The cursor position and the state of the mouse buttons. Polling only, no hooks.
 
 use windows_sys::Win32::Foundation::POINT;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON, VK_RBUTTON,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON};
 
 use super::front::Front;
@@ -17,6 +19,15 @@ pub fn position() -> (i32, i32) {
     // SAFETY: `p` is a valid out parameter.
     unsafe { GetCursorPos(&mut p) };
     (p.x, p.y)
+}
+
+/// The time of the user's last input of any kind: it says whether anything happened at all,
+/// without asking what.
+pub fn last_input() -> u32 {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `info` is a valid out parameter with its size set.
+    unsafe { GetLastInputInfo(&mut info) };
+    info.dwTime
 }
 
 /// The buttons as the user means them (left stays left when the buttons are swapped). `None`

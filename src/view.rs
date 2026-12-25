@@ -2,6 +2,8 @@
 
 use crate::arc::Arc;
 use crate::consts::Rgb;
+use crate::geometry::Rect;
+use crate::look::{Choice, GROUPS, Group, Line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Col {
@@ -226,4 +228,118 @@ pub struct Expanded {
     pub pressed: bool,
     /// 0..=1, how far the hover colour has come.
     pub hover_mix: f32,
+    /// The only group that stays bright while the others are dimmed.
+    pub hot: Option<Group>,
+    /// 0..=1, how far the things of each group are dimmed, in the order of `Group::ALL`.
+    pub shade: [f32; GROUPS],
+    /// What the pointer drawn on the panel stands on, to show the colour of what is under a pointer.
+    pub lit: Option<Hit>,
+    /// 0..=1, how far that thing has lit up.
+    pub lit_mix: f32,
+    /// Where the drawn pointer is now: the top left of its square on the card.
+    pub ghost: Option<(f32, f32)>,
+}
+
+// ---- the menu ----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuItem {
+    Show,
+    Pin,
+    Settings,
+    Quit,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Menu {
+    /// Logical px of the monitor the menu is on.
+    pub rect: Rect,
+    /// The items and their places on that monitor, top first.
+    pub rows: Vec<(MenuItem, Rect)>,
+    /// The dot at Pin.
+    pub pinned: bool,
+    pub hover: Option<MenuItem>,
+}
+
+// ---- the settings card and the small view ----
+
+/// The signs at the top of the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Themes,
+    Group(Group),
+}
+
+/// Something of the settings card under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetHit {
+    Tab(Tab),
+    /// "Same as Time" beside the name.
+    Same,
+    /// A circle of the colours of one group.
+    Swatch(Choice),
+    /// A circle of the themes; the one after the last theme is the mixture.
+    Theme(u8),
+    Line(Line),
+    Games,
+    Autostart,
+    Body,
+}
+
+/// What a circle of the colours is filled with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Face {
+    Colour(Rgb),
+    /// All hues around: the colour of one's own.
+    Wheel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SetLine {
+    pub line: Line,
+    /// Where the handle stands, 0..=1.
+    pub at: f32,
+    /// The colour is a ready one: the line only shows where it would start.
+    pub rest: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    /// Logical px of the panel's monitor.
+    pub rect: Rect,
+    /// The card stands right of the panel.
+    pub right: bool,
+    pub tab: Tab,
+    /// Whose name is written: the sign under the pointer, else the chosen one.
+    pub name: Tab,
+    /// "Same as Time" is beside the name; `true` = it is what is chosen.
+    pub same: Option<bool>,
+    /// The groups whose colour is hardly seen on the card, in the order of `Group::ALL`.
+    pub faint: [bool; GROUPS],
+    /// The fill of the sign of the panel.
+    pub ground: Face,
+    /// Card, arc and time of each circle of the themes tab; a sixth is the mixture.
+    pub themes: Vec<[Rgb; 3]>,
+    /// The circle of the theme that is chosen.
+    pub ring: u8,
+    /// The colours of the group of the tab; empty on the themes tab.
+    pub swatches: Vec<(Choice, Face)>,
+    /// The circle that is chosen among them.
+    pub chosen: Option<Choice>,
+    pub lines: Vec<SetLine>,
+    /// The hue under the lines, for the track of the strength.
+    pub hue: u16,
+    pub games: bool,
+    pub autostart: bool,
+    pub hover: Option<SetHit>,
+    /// The line that is being dragged.
+    pub held: Option<Line>,
+}
+
+/// The small view beside the card: how Preview would look over the screen there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sample {
+    /// Logical px of the panel's monitor.
+    pub rect: Rect,
+    pub preview: Preview,
 }

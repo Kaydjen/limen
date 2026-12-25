@@ -3,6 +3,7 @@
 use super::shapes::Rect;
 use crate::arc::Arc;
 use crate::consts::*;
+use crate::look::Group;
 use crate::view::{Col, Expanded, Faces, Hit, Main, Preview, Round};
 
 /// The volume in the left corner; the right one when it has changed places with the pin.
@@ -265,6 +266,51 @@ fn within(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
 }
 
+/// The hits of the buttons of the row at the bottom.
+pub fn row_hits(main: &Main) -> Vec<Hit> {
+    row(main).into_iter().map(|(hit, _)| hit).collect()
+}
+
+/// The group of colours that a point of the panel is drawn with. The round buttons are asked too.
+pub fn group_at(v: &Expanded, arc: &Arc, x: f32, y: f32) -> Group {
+    if v.sound.open && arc.hit(x, y).is_some() {
+        return Group::Labels;
+    }
+    let head = [level(v.mirrored), DOTS];
+    if head.into_iter().any(|r| within(r, x, y)) || pin(v.mirrored).hit(x, y, PIN.w / 2.0) {
+        return Group::Labels;
+    }
+    if let Some((hit, _)) = row(&v.main).into_iter().find(|(_, r)| r.hit(x, y, ROW_BUTTON_H / 2.0)) {
+        return if matches!(hit, Hit::Preset(_)) { Group::Presets } else { Group::Controls };
+    }
+    match &v.main {
+        Main::Pick { .. } => {
+            let colon = |c: Col| Rect::new(col(c).x + REEL_W, COLON_Y, COLON_W, 40.0);
+            if Col::ALL.into_iter().any(|c| within(cap(c), x, y)) {
+                Group::Labels
+            } else if START.hit(x, y, START.h / 2.0) {
+                Group::Controls
+            } else if Col::ALL.into_iter().any(|c| within(col(c), x, y)) || [Col::Hours, Col::Minutes].into_iter().any(|c| within(colon(c), x, y)) {
+                Group::Accent
+            } else {
+                Group::Ground
+            }
+        }
+        Main::Ring { .. } => {
+            let clock = Rect::new(TOTAL.x, CLOCK_Y - TOTAL.h / 2.0, TOTAL.w, TOTAL.h);
+            if within(TOTAL, x, y) || within(clock, x, y) {
+                Group::Labels
+            } else if within(Rect::new(TOTAL.x, DIGITS_Y, TOTAL.w, DIGITS_H), x, y) {
+                Group::Accent
+            } else if within(RING_BOX, x, y) {
+                Group::Arc
+            } else {
+                Group::Ground
+            }
+        }
+    }
+}
+
 /// What is under a point of the card. The round buttons are outside it: see `Arc::hit`.
 pub fn hit_expanded(v: &Expanded, x: f32, y: f32) -> Option<Hit> {
     // the corner of the level reaches past the card's round corner
@@ -332,7 +378,7 @@ mod tests {
 
     fn expanded(main: Main) -> Expanded {
         let sound = Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 0.0, open: false };
-        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0 }
+        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0, hot: None, shade: [0.0; 7], lit: None, lit_mix: 0.0, ghost: None }
     }
 
     fn ring(kind: RingKind, digits: &str, next: Option<i64>) -> Expanded {

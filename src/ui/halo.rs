@@ -27,7 +27,7 @@ pub enum Job {
     /// A reel, drawn apart: its own alpha is what glows.
     Layer { pic: Pixmap, x: i32, y: i32 },
     /// `within`, logical px, is the box of the ring: its glow ends there.
-    Arc { path: Path, stroke: Stroke, rgb: Rgb, scale: f32, within: Rect },
+    Arc { path: Path, stroke: Stroke, rgb: Rgb, alpha: f32, scale: f32, within: Rect },
     /// The caret under a typed number: it goes over the glow and has none of its own.
     Caret { bar: Rect, rgb: Rgb, alpha: f32, scale: f32 },
 }
@@ -250,10 +250,10 @@ fn glow(fonts: &mut Fonts, jobs: &[Job], strength: f32, s: f32, area: [i32; 4]) 
                 }
             }
             Job::Caret { .. } => {}
-            Job::Arc { path, stroke, scale, within, .. } => {
+            Job::Arc { path, stroke, scale, within, alpha, .. } => {
                 let Some(mut pic) = Pixmap::new(texts.w as u32, texts.h as u32) else { continue };
                 let half = Transform::from_scale(scale / 2.0, scale / 2.0).post_translate(-texts.x as f32, -texts.y as f32);
-                pic.stroke_path(path, &paint([0; 3], 1.0), stroke, half, None);
+                pic.stroke_path(path, &paint([0; 3], *alpha), stroke, half, None);
                 let cover = pic.data().as_chunks::<4>().0.iter().map(|p| 4 * u16::from(p[3])).collect();
                 arc = Some((cover, *within, *scale));
             }
@@ -361,8 +361,8 @@ pub fn flush(pm: &mut Pixmap, fonts: &mut Fonts, jobs: Vec<Job>, glowing: Glow, 
                 spare.push(pic);
             }
             Job::Caret { bar, rgb, alpha, scale } => fill_rrect(pm, bar, bar.h / 2.0, rgb, alpha, scale),
-            Job::Arc { path, stroke, rgb, scale, .. } => {
-                pm.stroke_path(&path, &paint(rgb, 1.0), &stroke, Transform::from_scale(scale, scale), None);
+            Job::Arc { path, stroke, rgb, alpha, scale, .. } => {
+                pm.stroke_path(&path, &paint(rgb, alpha), &stroke, Transform::from_scale(scale, scale), None);
             }
         }
     }

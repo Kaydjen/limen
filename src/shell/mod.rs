@@ -11,6 +11,7 @@ mod life;
 mod mouse;
 mod pointer;
 mod poll;
+mod popups;
 mod save;
 mod scale;
 
@@ -29,6 +30,7 @@ use effects::Held;
 use ground::Ground;
 use mouse::Mouse;
 use pointer::Watch;
+use popups::Popups;
 use crate::view::Hit;
 
 const POLL_TIMER: usize = 1;
@@ -45,6 +47,7 @@ pub struct Shell {
     cards: Cards,
     mouse: Mouse,
     ground: Ground,
+    popups: Popups,
     /// The accent colour of Windows, where there is one.
     windows_colour: Option<Rgb>,
     gate: GameGate,
@@ -134,7 +137,13 @@ impl Shell {
                 }
             }
             E::FocusLost { win } => self.on_focus_lost(win, now),
-            E::DisplayChanged | E::DpiChanged { .. } => self.refresh_monitor(now),
+            // another display ends the settings and the menu, a window that moved to another monitor does not
+            E::DisplayChanged => {
+                self.feed(Event::Suspend, now);
+                self.refresh_monitor(now);
+            }
+            E::DpiChanged { .. } => self.refresh_monitor(now),
+            E::Suspending => self.feed(Event::Suspend, now),
             E::SettingChanged => {
                 self.read_time_format(now);
                 self.read_accent_colour(now);
@@ -152,11 +161,16 @@ impl Shell {
     }
 
     fn on_focus_lost(&mut self, win: WinId, now: i64) {
-        if self.cards.expanded_id() == Some(win) {
+        if keyboard::holds(win) {
             keyboard::release();
             // the window that took the keyboard may have come over the panel
             self.raise_pending = true;
+            let settings = self.app.settings().is_some();
             self.feed(Event::FocusLost, now);
+            // the press that took the keyboard may be one outside, too short for the slow poll
+            if settings && !self.suspended() {
+                self.poll_pointer(now);
+            }
         }
     }
 
@@ -167,6 +181,7 @@ impl Shell {
         }
         self.watch.still = None;
         if on {
+            self.feed(Event::Suspend, now);
             self.feed(Event::Pointer { pos: None, buttons: false }, now);
         }
     }
@@ -203,10 +218,11 @@ impl Shell {
         if std::mem::take(&mut self.redraw_due) && !self.game() && self.held.is_none() {
             self.redraw(now, false);
         }
+        self.step_popups(now);
         self.cards.tick(now);
         self.raise_pending |= self.cards.take_out_of_order();
         // not in a motion: it would lose a frame, and what comes on the screen lands on top anyway
-        if self.raise_pending && self.cards.visible() && !self.cards.animating() {
+        if self.raise_pending && self.cards.visible() && !self.cards.animating() && !self.popups.line_held() {
             self.cards.raise();
             (self.raise_pending, self.last_raise) = (false, now);
         }
@@ -223,6 +239,8 @@ impl Shell {
             needs_pointer: self.app.needs_pointer(),
             in_edge: self.watch.in_edge,
             resting: self.watch.resting,
+            menu: self.app.menu().is_some(),
+            away: self.watch.away && self.app.settings().is_some(),
         };
         let want = poll::poll_rate(input);
         if want == self.poll_ms {
@@ -249,6 +267,7 @@ impl Shell {
             self.app.next_wake(now),
             Some(self.next_front),
             self.ground.next_read(),
+            self.popups.next_read(),
             self.held.as_ref().map(|h| h.until),
             save,
         ]

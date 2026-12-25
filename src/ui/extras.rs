@@ -6,6 +6,7 @@ use tiny_skia::{LineCap, Pixmap, Stroke, Transform};
 
 use super::blur;
 use super::icons;
+use super::menu::MENU_RADIUS;
 use super::shapes::{Rect, fill_rrect, paint};
 use crate::consts::*;
 
@@ -14,6 +15,7 @@ pub const SHADOW_MARGIN: f32 = 48.0;
 const SHADOW_DY: f32 = 10.0;
 const SHADOW_SIGMA: f32 = 17.0;
 const SHADOW_ALPHA: f32 = 0.42;
+const MENU_SHADOW_ALPHA: f32 = 0.5;
 
 /// The shadow of the Expanded card alone: the card's place is left clear. Sized `EXPANDED_W` x `EXPANDED_H`
 /// plus `SHADOW_MARGIN` on every side, times `scale`.
@@ -21,6 +23,13 @@ pub fn shadow(scale: f32) -> Pixmap {
     let (w, h) = (((EXPANDED_W + 2.0 * SHADOW_MARGIN) * scale).round() as u32, ((EXPANDED_H + 2.0 * SHADOW_MARGIN) * scale).round() as u32);
     let card = Rect::new(SHADOW_MARGIN, SHADOW_MARGIN, EXPANDED_W, EXPANDED_H);
     drop_shadow((w, h), card, RADIUS, SHADOW_DY, SHADOW_SIGMA, SHADOW_ALPHA, scale)
+}
+
+/// The shadow of a menu of this height, with `SHADOW_MARGIN` on every side, times `scale`.
+pub fn menu_shadow(height: f32, scale: f32) -> Pixmap {
+    let (w, h) = (((MENU_W + 2.0 * SHADOW_MARGIN) * scale).round() as u32, ((height + 2.0 * SHADOW_MARGIN) * scale).round() as u32);
+    let menu = Rect::new(SHADOW_MARGIN, SHADOW_MARGIN, MENU_W, height);
+    drop_shadow((w, h), menu, MENU_RADIUS, SHADOW_DY, SHADOW_SIGMA, MENU_SHADOW_ALPHA, scale)
 }
 
 /// A black shadow of a rounded rectangle in a picture of `w` x `h` device px, moved down by `dy`; the place

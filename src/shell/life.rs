@@ -10,7 +10,7 @@ use super::{Shell, now_ms, save};
 use crate::app::{App, Event, Saved};
 use crate::platform::windows::sound::Sound;
 use crate::platform::windows::timers::ExactTimer;
-use crate::platform::windows::{GameGate, Hub, ScreenReader, Tray, TrayAction, TrayMenu, input, keyboard, screen, system};
+use crate::platform::windows::{GameGate, Hub, ScreenReader, Tray, input, keyboard, pointer, screen, system};
 use crate::ui;
 
 const STATE_FILE: &str = "state.txt";
@@ -71,6 +71,7 @@ impl Shell {
             app,
             cards,
             mouse: Mouse::default(),
+            popups: Default::default(),
             ground,
             windows_colour,
             gate: GameGate::default(),
@@ -104,6 +105,7 @@ impl Shell {
         self.feed(Event::TimeFormat { h12: self.h12 }, now);
         let s = self.cards.geo().screen();
         self.feed(Event::Screen { w: s.w, h: s.h }, now);
+        self.feed(Event::WindowsColour(self.windows_colour), now);
         self.feed(Event::Tick, now);
         self.check_front(now);
         if self.first_run {
@@ -160,10 +162,7 @@ impl Shell {
             return;
         }
         self.windows_colour = colour;
-        let palette = self.app.look().palette(colour);
-        self.cards.set_palette(palette);
-        self.ground.set_palette(palette);
-        self.tip = None;
+        self.feed(Event::WindowsColour(colour), now);
         if !self.game() {
             self.redraw(now, false);
         }
@@ -179,6 +178,7 @@ impl Shell {
             return;
         }
         self.monitor = m.name;
+        self.feed(Event::Suspend, now);
         self.cards.set_geo(geo);
         self.tip = None;
         let s = geo.screen();
@@ -191,25 +191,26 @@ impl Shell {
     // ---- tray ----
 
     pub(super) fn on_tray(&mut self, e: &input::Event, now: i64) {
-        let state = self.app.state();
-        let menu = TrayMenu { pinned: state.pinned, autostart: system::autostart_enabled(), games_once: state.games_once };
-        let action = self.tray.as_ref().and_then(|t| t.handle(e, menu));
-        match action {
-            Some(TrayAction::Call | TrayAction::Show) => self.call(now),
-            Some(TrayAction::TogglePin) => {
-                let pinned = !self.app.state().pinned;
-                self.feed(Event::SetPinned(pinned), now);
+        match e {
+            input::Event::TrayLeftClick => self.call(now),
+            input::Event::TrayRightClick => self.open_tray_menu(now),
+            _ => {
+                if let Some(t) = &self.tray {
+                    t.add();
+                }
             }
-            Some(TrayAction::ToggleGamesOnce) => {
-                let once = !self.app.state().games_once;
-                self.feed(Event::SetGamesOnce(once), now);
-            }
-            Some(TrayAction::ToggleAutostart) => {
-                let _ = if system::autostart_enabled() { system::autostart_remove() } else { system::autostart_set() };
-            }
-            Some(TrayAction::Quit) => self.quit = true,
-            None => {}
         }
+    }
+
+    fn open_tray_menu(&mut self, now: i64) {
+        self.check_front(now);
+        // nothing is opened over a game, and the pointer is not asked for there
+        if self.game() {
+            return;
+        }
+        let spot = self.spot(pointer::position());
+        self.feed(Event::RightPress, now);
+        self.feed(Event::TrayMenu(spot), now);
     }
 
     pub(super) fn call(&mut self, now: i64) {

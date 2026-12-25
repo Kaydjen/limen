@@ -97,7 +97,7 @@ mod tests {
 
     fn expanded(main: Main) -> Expanded {
         let sound = Sound { percent: 60, muted: false, nonstop: false, testing: false, grown: 0.0, open: true };
-        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0 }
+        Expanded { main, sound, mirrored: false, dots: [Dot::Busy, Dot::Idle], shown: 0, pinned: false, hover: None, pressed: false, hover_mix: 0.0, hot: None, shade: [0.0; 7], lit: None, lit_mix: 0.0, ghost: None }
     }
 
     fn ring(kind: RingKind, next: Option<i64>) -> Expanded {
