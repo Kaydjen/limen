@@ -350,7 +350,7 @@ impl Renderer {
         match line.line {
             Line::Hue => {
                 let stops = look::hue_track();
-                painted(pm, track, TRACK_H / 2.0, under, s, |x, _| solid(through(&stops, along(x))));
+                across(pm, track, TRACK_H / 2.0, under, s, |x| solid(through(&stops, along(x))));
             }
             Line::Strength => {
                 let group = match v.tab {
@@ -358,7 +358,7 @@ impl Renderer {
                     Tab::Themes => Group::Ground,
                 };
                 let stops = look::strength_track(group, v.hue);
-                painted(pm, track, TRACK_H / 2.0, under, s, |x, _| solid(through(&stops, along(x))));
+                across(pm, track, TRACK_H / 2.0, under, s, |x| solid(through(&stops, along(x))));
             }
             Line::Glass => {
                 let (from, field) = (p.steps[2], p.steps[5]);
@@ -446,10 +446,38 @@ fn wheel(pm: &mut Pixmap, shape: Rect, radius: f32, s: f32) {
     painted(pm, shape, radius, 1.0, s, |x, y| solid(through(&stops, ((x - cx).atan2(cy - y) / TAU).rem_euclid(1.0))));
 }
 
+/// Where in a px its colour is taken, across and down.
+const SAMPLES: [f32; 2] = [0.25, 0.75];
+
+/// The mean colour, premultiplied, of the px whose corner is `(x, y)`, device px.
+fn mean(x: f32, y: f32, s: f32, colour: impl Fn(f32, f32) -> [f32; 4]) -> [f32; 4] {
+    let mut sum = [0.0f32; 4];
+    for dy in SAMPLES {
+        for dx in SAMPLES {
+            let [r, g, b, a] = colour((x + dx) / s, (y + dy) / s);
+            for (sum, v) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
+                *sum += v / 4.0;
+            }
+        }
+    }
+    sum
+}
+
 /// A rounded shape whose every px has its own colour: `colour` gives it, not premultiplied, for a
 /// point in logical px. Nothing of it is kept.
 fn painted(pm: &mut Pixmap, r: Rect, radius: f32, opacity: f32, s: f32, colour: impl Fn(f32, f32) -> [f32; 4]) {
-    const SAMPLES: [f32; 2] = [0.25, 0.75];
+    shaped(pm, r, radius, opacity, s, |x, y| mean(x, y, s, &colour));
+}
+
+/// The same where the colour changes only from left to right: each column is worked out once.
+fn across(pm: &mut Pixmap, r: Rect, radius: f32, opacity: f32, s: f32, colour: impl Fn(f32) -> [f32; 4]) {
+    let left = (r.x * s).floor();
+    let columns: Vec<[f32; 4]> = (0..((r.x + r.w) * s - left).ceil() as usize).map(|i| mean(left + i as f32, 0.0, s, |x, _| colour(x))).collect();
+    shaped(pm, r, radius, opacity, s, |x, _| columns[(x - left) as usize]);
+}
+
+/// A rounded shape; `px_colour` gives the premultiplied colour of the px whose corner is at a point, device px.
+fn shaped(pm: &mut Pixmap, r: Rect, radius: f32, opacity: f32, s: f32, px_colour: impl Fn(f32, f32) -> [f32; 4]) {
     let (ox, oy) = ((r.x * s).floor(), (r.y * s).floor());
     let size = (((r.x + r.w) * s - ox).ceil() as u32, ((r.y + r.h) * s - oy).ceil() as u32);
     let Some(mut layer) = Pixmap::new(size.0.max(1), size.1.max(1)) else { return };
@@ -461,17 +489,7 @@ fn painted(pm: &mut Pixmap, r: Rect, radius: f32, opacity: f32, s: f32, colour: 
         if cover == 0.0 {
             continue;
         }
-        let (x, y) = ((i % width) as f32, (i / width) as f32);
-        let mut sum = [0.0f32; 4];
-        for dy in SAMPLES {
-            for dx in SAMPLES {
-                let [r, g, b, a] = colour((ox + x + dx) / s, (oy + y + dy) / s);
-                for (sum, v) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
-                    *sum += v / 4.0;
-                }
-            }
-        }
-        *px = sum.map(|v| (v * cover).round() as u8);
+        *px = px_colour(ox + (i % width) as f32, oy + (i / width) as f32).map(|v| (v * cover).round() as u8);
     }
     let paint = PixmapPaint { opacity, ..PixmapPaint::default() };
     pm.draw_pixmap(ox as i32, oy as i32, layer.as_ref(), &paint, Transform::identity(), None);

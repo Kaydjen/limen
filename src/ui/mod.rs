@@ -64,8 +64,10 @@ impl Renderer {
     /// The colours that everything is drawn in from now on. The kept pictures that have them are made again.
     pub fn set_palette(&mut self, palette: Palette) {
         if palette != self.palette {
+            if (palette.ground, palette.opacity()) != (self.palette.ground, self.palette.opacity()) {
+                self.card = None;
+            }
             self.palette = palette;
-            self.card = None;
             self.pop_shadow = None;
         }
     }

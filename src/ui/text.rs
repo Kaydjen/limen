@@ -147,9 +147,10 @@ impl Fonts {
     /// Draws `text` over the pixmap, source-over, premultiplied.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, pm: &mut Pixmap, w: Weight, text: &str, em: f32, at: (f32, f32), rgb: Rgb, alpha: f32, lift_colon: bool) {
+        let table = coverage_table(rgb);
         for p in self.place(w, text, em, at.0, at.1, lift_colon) {
             let g = self.glyph(w, p.c, em);
-            blit(pm, g, p.x, p.y, rgb, alpha);
+            blit(pm, g, p.x, p.y, rgb, alpha, &table);
         }
     }
 
@@ -187,14 +188,14 @@ fn baseline_below_middle(face: &Face, em: f32, scale: f32) -> f32 {
 /// Light text on a dark ground looks thinner than dark text on a light one, so its edges get a little more weight.
 const LIGHT_BOOST: f32 = 0.5;
 
-fn coverage_table(rgb: Rgb) -> [u8; 256] {
+/// What `blit` makes of each coverage in this colour. It is dear: once for a text, not for each glyph.
+pub fn coverage_table(rgb: Rgb) -> [u8; 256] {
     let light = (rgb[0] as f32 * 0.3 + rgb[1] as f32 * 0.59 + rgb[2] as f32 * 0.11) / 255.0;
     let exponent = 1.0 - LIGHT_BOOST * light;
     std::array::from_fn(|m| ((m as f32 / 255.0).powf(exponent) * 255.0).round() as u8)
 }
 
-pub fn blit(pm: &mut Pixmap, g: &Glyph, x: i32, y: i32, rgb: Rgb, alpha: f32) {
-    let table = coverage_table(rgb);
+pub fn blit(pm: &mut Pixmap, g: &Glyph, x: i32, y: i32, rgb: Rgb, alpha: f32, table: &[u8; 256]) {
     let (pw, ph) = (pm.width() as i32, pm.height() as i32);
     let a8 = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
     let data = pm.data_mut();

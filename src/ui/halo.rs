@@ -7,7 +7,7 @@ use tiny_skia::{Path, Pixmap, PixmapPaint, Stroke, Transform};
 
 use super::shapes::Rect;
 use super::shapes::{fill_rrect, paint};
-use super::text::{Fonts, Placed, Weight, blit};
+use super::text::{Fonts, Placed, Weight, blit, coverage_table};
 use crate::consts::Rgb;
 
 /// Strength of the near and of the wide glow of a text, and of the glow of the ring's arc, at the most see-through.
@@ -352,8 +352,9 @@ pub fn flush(pm: &mut Pixmap, fonts: &mut Fonts, jobs: Vec<Job>, glowing: Glow, 
     for job in jobs {
         match job {
             Job::Text { w, em, glyphs, rgb, alpha } => {
+                let table = coverage_table(rgb);
                 for p in glyphs {
-                    blit(pm, fonts.glyph(w, p.c, em), p.x, p.y, rgb, alpha);
+                    blit(pm, fonts.glyph(w, p.c, em), p.x, p.y, rgb, alpha, &table);
                 }
             }
             Job::Layer { pic, x, y } => {
