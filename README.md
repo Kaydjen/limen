@@ -30,6 +30,10 @@ Drag it to any edge of the screen, wherever suits you.
 
 Turn the wheel over a value to change it. Right-click a preset to edit it.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/settings-dark.svg"><img src="assets/settings-light.svg" alt="Timer settings and themes"></picture>
+
+Right-click the panel for customisation and settings.
+
 ---
 
 Runs in the background on 0.01% CPU and 3 MB of memory.
