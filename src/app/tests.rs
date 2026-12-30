@@ -650,6 +650,17 @@ fn setting_the_clock_moves_the_saved_deadline_but_not_the_countdown() {
     assert_eq!(app.saved(1000, WALL + hour).cd[0].deadline_wall, WALL + hour + 60_000);
 }
 
+#[test]
+fn a_clock_that_went_back_while_the_app_was_off_gives_no_more_time_than_was_set() {
+    let mut a = app();
+    let t = open_expanded(&mut a);
+    start_preset(&mut a, 0, t + 400);
+    let saved = a.saved(t + 400, WALL);
+    let left = |wall| core::remaining_ms(&App::new(saved.clone(), 50, wall).state().cd[0], 50);
+    assert_eq!(left(WALL + MINUTE), 4 * MINUTE);
+    assert_eq!(left(WALL - HOUR), 5 * MINUTE);
+}
+
 // ---- 1: the level and the round buttons ----
 
 #[test]

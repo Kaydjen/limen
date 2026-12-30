@@ -292,7 +292,9 @@ pub(super) fn load_countdown(armed: i64, sc: &SavedCd, now: i64, wall_ms: i64) -
     match sc.kind {
         Kind::Running if sc.deadline_wall > wall_ms => {
             c.kind = Kind::Running;
-            c.deadline = now + (sc.deadline_wall - wall_ms);
+            // a clock that is behind must not give more time than was set
+            let most = if sc.total_ms > 0 { sc.total_ms } else { i64::MAX };
+            c.deadline = now + (sc.deadline_wall - wall_ms).min(most);
         }
         Kind::Running if sc.deadline_wall > 0 => {
             c.kind = Kind::Finished;
