@@ -50,10 +50,6 @@ pub const MAX_SECS: i64 = 24 * 3600 - 1;
 pub const TURN_SECS: [i64; 3] = [3600, 60, 5];
 /// The wheel never leaves less than this.
 pub const MIN_LEFT_SECS: i64 = 5;
-pub const NEXT_SHORT_MIN: i64 = 25;
-pub const NEXT_LONG_MIN: i64 = 5;
-/// A countdown started with at least this many minutes counts as work.
-pub const LONG_FROM_MIN: i64 = 15;
 
 pub const VOLUME_DEF: i64 = 60;
 pub const VOLUME_STEP: i64 = 10;

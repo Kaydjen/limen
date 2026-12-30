@@ -1215,20 +1215,33 @@ fn toggle_pauses_and_resumes_and_stop_resets() {
 }
 
 #[test]
-fn done_dismisses_and_next_starts_the_next_interval() {
+fn done_dismisses_and_next_repeats_initial_duration() {
     let (mut a, t) = opened();
     click(&mut a, Hit::Start, t);
     let end = t + 25 * MINUTE;
     a.event(Event::Tick, end);
     match a.expanded(0, end).main {
-        Main::Ring { next, kind, .. } => assert_eq!((next, kind), (Some(5), RingKind::Finished)),
+        Main::Ring { next, kind, .. } => assert_eq!((next, kind), (Some(25 * 60), RingKind::Finished)),
         m => panic!("{m:?}"),
     }
     click(&mut a, Hit::Next, end + CLICK_GUARD_MS);
-    assert_eq!((state_of(&a, Id::Main).kind, state_of(&a, Id::Main).total_ms), (Kind::Running, 5 * MINUTE));
-    a.event(Event::Tick, end + CLICK_GUARD_MS + 5 * MINUTE);
-    click(&mut a, Hit::Done, end + 2 * CLICK_GUARD_MS + 5 * MINUTE);
+    assert_eq!((state_of(&a, Id::Main).kind, state_of(&a, Id::Main).total_ms), (Kind::Running, 25 * MINUTE));
+    a.event(Event::Tick, end + CLICK_GUARD_MS + 25 * MINUTE);
+    click(&mut a, Hit::Done, end + 2 * CLICK_GUARD_MS + 25 * MINUTE);
     assert_eq!(state_of(&a, Id::Main).kind, Kind::Idle);
+
+    // The second timer (default 5 min) also repeats its own initial duration.
+    let t2 = end + 3 * CLICK_GUARD_MS + 25 * MINUTE;
+    click(&mut a, Hit::Dot(1), t2);
+    click(&mut a, Hit::Start, t2 + 10);
+    let end2 = t2 + 10 + 5 * MINUTE;
+    a.event(Event::Tick, end2);
+    match a.expanded(0, end2).main {
+        Main::Ring { next, kind, .. } => assert_eq!((next, kind), (Some(5 * 60), RingKind::Finished)),
+        m => panic!("{m:?}"),
+    }
+    click(&mut a, Hit::Next, end2 + CLICK_GUARD_MS);
+    assert_eq!((state_of(&a, Id::Second).kind, state_of(&a, Id::Second).total_ms), (Kind::Running, 5 * MINUTE));
 }
 
 #[test]

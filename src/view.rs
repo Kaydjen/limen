@@ -198,7 +198,7 @@ pub enum Main {
         total: String,
         /// Clock time at which it rings or rang.
         rings_at: String,
-        /// Minutes of the next interval offered after the end.
+        /// Seconds of the initial duration offered for a repeat after the end.
         next: Option<i64>,
         /// The digits that the wheel has just turned come in from this side; 1 = more.
         turned: Option<Turned>,

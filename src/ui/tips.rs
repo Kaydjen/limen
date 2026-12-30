@@ -32,7 +32,7 @@ pub fn text(hit: Hit, v: &Expanded) -> Option<(String, Option<&'static str>)> {
         (Hit::Toggle, Main::Ring { kind, .. }) => one(if *kind == RingKind::Paused { "Resume" } else { "Pause" }),
         (Hit::Stop, Main::Ring { .. }) => one("Stop"),
         (Hit::Done, Main::Ring { .. }) => one("Done"),
-        (Hit::Next, Main::Ring { next: Some(min), .. }) => Some((format!("Start {min} minutes"), None)),
+        (Hit::Next, Main::Ring { next: Some(secs), .. }) => Some((time_words("Start", *secs), None)),
         (Hit::Preset(i), Main::Pick { presets, pop: None, .. }) => Some((time_words("Set", preset_secs(*presets, i)?), Some(PRESET_MORE))),
         (Hit::PopReset, Main::Pick { pop: Some(p), .. }) if !p.is_default => Some((time_words("Reset to", *PRESETS_DEF.get(p.preset)?), None)),
         _ => None,
@@ -128,7 +128,9 @@ mod tests {
         assert_eq!(said(Hit::Round(Round::Mode), &v).as_deref(), Some("Rings until you click"));
         assert_eq!(said(Hit::Round(Round::Test), &v).as_deref(), Some("Stop"));
         assert_eq!(said(Hit::Toggle, &ring(RingKind::Paused, None)).as_deref(), Some("Resume"));
-        assert_eq!(said(Hit::Next, &ring(RingKind::Finished, Some(5))).as_deref(), Some("Start 5 minutes"));
+        assert_eq!(said(Hit::Next, &ring(RingKind::Finished, Some(300))).as_deref(), Some("Start 5 minutes"));
+        assert_eq!(said(Hit::Next, &ring(RingKind::Finished, Some(45))).as_deref(), Some("Start 45 s"));
+        assert_eq!(said(Hit::Next, &ring(RingKind::Finished, Some(5400))).as_deref(), Some("Start 1 h 30 min"));
         assert_eq!(said(Hit::Done, &ring(RingKind::Finished, None)).as_deref(), Some("Done"));
         for hit in [Hit::Level, Hit::Dot(0), Hit::Start, Hit::Ring(None), Hit::Body] {
             assert_eq!(text(hit, &v), None, "{hit:?}");

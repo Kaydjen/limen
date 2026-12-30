@@ -34,7 +34,7 @@ pub struct Countdown {
     pub kind: Kind,
     /// Seconds set for the next start.
     pub armed: i64,
-    /// Seconds it was started with; decides which interval is offered after the end.
+    /// Seconds it was started with; offered for a repeat after the end.
     pub base: i64,
     /// A finished countdown the user has seen: it stops repeating.
     pub ack: bool,
@@ -193,12 +193,6 @@ pub fn waiting_ids(s: &State) -> Vec<Id> {
     finished_ids(s).into_iter().filter(|i| !s.get(*i).ack).collect()
 }
 
-/// Minutes offered after the end, by the duration it was started with, so +5 on a work
-/// interval still leads to a break.
-pub fn next_min(c: &Countdown) -> i64 {
-    if c.base >= LONG_FROM_MIN * 60 { NEXT_LONG_MIN } else { NEXT_SHORT_MIN }
-}
-
 fn run(c: &mut Countdown, secs: i64, now: i64) {
     c.kind = Kind::Running;
     c.deadline = now + secs * 1000;
@@ -343,10 +337,9 @@ pub fn update(s0: &State, msg: Msg, now: i64) -> (State, Vec<Fx>) {
         Msg::WheelLeft { id, secs } => wheel_left(&mut s, id, secs, now),
         Msg::Next(id) => {
             let c = &mut s.cd[id.index()];
-            if c.kind == Kind::Finished && id == Id::Main {
-                let secs = next_min(c) * 60;
+            if c.kind == Kind::Finished && c.base >= 1 {
+                let secs = c.base;
                 run(c, secs, now);
-                c.base = secs;
                 end_repeat_if_done(&mut s);
             }
         }
@@ -424,9 +417,8 @@ mod tests {
         assert_eq!(remaining(s.get(MAIN), end + 10), 60);
         assert!(s.repeat.is_none(), "nothing waits any more");
         let (s, _) = update(&s, Msg::Tick, end + 60_010);
-        assert_eq!(next_min(s.get(MAIN)), 5);
         let (s, _) = update(&s, Msg::Next(MAIN), end + 60_020);
-        assert_eq!((s.get(MAIN).base, remaining(s.get(MAIN), end + 60_020)), (300, 300));
+        assert_eq!((s.get(MAIN).base, remaining(s.get(MAIN), end + 60_020)), (25 * 60, 25 * 60));
     }
 
     #[test]
@@ -438,10 +430,16 @@ mod tests {
     }
 
     #[test]
-    fn break_leads_back_to_work() {
-        let s = start(&State::default(), MAIN, 300, 0);
+    fn next_repeats_initial_duration_on_both_timers() {
+        let s = start(&State::default(), MAIN, 45, 0);
+        let (s, _) = update(&s, Msg::Tick, 45_000);
+        let (s, _) = update(&s, Msg::Next(MAIN), 46_000);
+        assert_eq!((s.get(MAIN).kind, s.get(MAIN).base, remaining(s.get(MAIN), 46_000)), (Kind::Running, 45, 45));
+
+        let s = start(&State::default(), Id::Second, 300, 0);
         let (s, _) = update(&s, Msg::Tick, 300_000);
-        assert_eq!(next_min(s.get(MAIN)), 25);
+        let (s, _) = update(&s, Msg::Next(Id::Second), 301_000);
+        assert_eq!((s.get(Id::Second).kind, s.get(Id::Second).base, remaining(s.get(Id::Second), 301_000)), (Kind::Running, 300, 300));
     }
 
     #[test]

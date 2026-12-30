@@ -540,7 +540,7 @@ impl App {
             part,
             total: total_words(c.total_ms / 1000),
             rings_at: clock(local_ms_of_day + ring, self.h12, true),
-            next: (c.kind == Kind::Finished && self.view == Id::Main).then(|| core::next_min(c)),
+            next: (c.kind == Kind::Finished && c.base >= 1).then_some(c.base),
             turned: self.turned.filter(|(_, _, t)| t.moving(now)).map(|(col, dir, t)| view::Turned { col, dir, t: t.value(now) }),
         }
     }

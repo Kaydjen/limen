@@ -442,7 +442,7 @@ mod tests {
         assert_eq!(hit_expanded(&v, 72.0, 250.0), Some(Hit::Toggle));
         assert_eq!(hit_expanded(&v, 144.0, 250.0), Some(Hit::Stop));
         assert_eq!(hit_expanded(&v, 108.0, 250.0), Some(Hit::Body));
-        let done = ring(RingKind::Finished, "0:00", Some(5));
+        let done = ring(RingKind::Finished, "0:00", Some(300));
         assert_eq!(hit_expanded(&done, 72.0, 250.0), Some(Hit::Next));
         assert_eq!(hit_expanded(&done, 144.0, 250.0), Some(Hit::Done));
         assert_eq!(hit_expanded(&ring(RingKind::Finished, "0:00", None), 108.0, 250.0), Some(Hit::Done));

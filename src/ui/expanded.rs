@@ -56,8 +56,6 @@ const FULL_EM: f32 = 13.0;
 /// The colons of a full preset: room on each side and how much higher than the digits.
 const FULL_COLON_PAD: f32 = 1.0;
 const FULL_COLON_LIFT: f32 = 1.0;
-const NEXT_ICON: f32 = 13.0;
-const NEXT_GAP: f32 = 4.0;
 /// The arrow of the start button with a time under it, and that line.
 const ARROW_SCALE: f32 = 0.95;
 const ARROW_UP: f32 = 7.0;
@@ -407,14 +405,7 @@ impl Renderer {
                 }
                 Hit::Stop => icons::draw(pm, Icon::Stop, at, ICON, true, ink, kept, s),
                 Hit::Done => icons::draw(pm, Icon::Done, at, ICON, false, ink, kept, s),
-                Hit::Next => {
-                    let Main::Ring { next: Some(minutes), .. } = &v.main else { continue };
-                    let text = minutes.to_string();
-                    let w = self.width(Weight::Semibold, &text, BUTTON_EM, s);
-                    let left = r.cx() - (NEXT_ICON + NEXT_GAP + w) / 2.0;
-                    icons::draw(pm, Icon::Play, (left, r.cy() - NEXT_ICON / 2.0), NEXT_ICON, true, ink, kept, s);
-                    self.text(pm, Weight::Semibold, &text, BUTTON_EM, (left + NEXT_ICON + NEXT_GAP + w / 2.0, r.cy()), ink, kept, s);
-                }
+                Hit::Next => icons::draw(pm, Icon::Reset, at, ICON, false, ink, kept, s),
                 _ => {}
             }
         }
