@@ -112,6 +112,8 @@ pub enum Event {
     Record(Record),
     /// Whether the system let us register a shortcut that was tried.
     HotkeyTried { key: Hotkey, free: bool },
+    /// Another program holds the chosen shortcut, or it let it go.
+    HotkeyRefused(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -215,6 +217,8 @@ pub struct App {
     presets: Presets,
     look: Look,
     hotkey: Option<Hotkey>,
+    /// Another program holds the shortcut, so it does nothing now.
+    hotkey_refused: bool,
     tip: TipTimer,
     dots: Dots,
     /// The wheel over the volume.
@@ -335,6 +339,7 @@ impl App {
             presets: Presets::new(saved.presets),
             look: saved.look,
             hotkey: saved.hotkey,
+            hotkey_refused: false,
             tip: TipTimer::default(),
             dots: Dots::default(),
             level_turn: Notch::default(),
@@ -393,6 +398,10 @@ impl App {
 
     pub fn hotkey(&self) -> Option<Hotkey> {
         self.hotkey
+    }
+
+    pub fn hotkey_refused(&self) -> bool {
+        self.hotkey_refused
     }
 
     pub fn recording(&self) -> bool {
@@ -974,6 +983,10 @@ impl App {
             }
             Event::Record(rec) => self.record_shortcut(rec, fx),
             Event::HotkeyTried { key, free } => self.hotkey_tried(key, free, now),
+            Event::HotkeyRefused(refused) => {
+                self.hotkey_refused = refused;
+                self.dirty |= self.settings.is_some();
+            }
             Event::Key(key) if self.menu.is_some() => {
                 if key == Key::Escape {
                     self.close_menu();

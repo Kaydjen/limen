@@ -865,6 +865,29 @@ fn a_taken_shortcut_shows_taken_until_next_wake_and_keeps_the_old_one() {
 }
 
 #[test]
+fn a_shortcut_held_by_another_program_shows_taken_until_it_is_free_or_changed() {
+    let mut a = settings();
+    a.event(Event::HotkeyRefused(true), 2000);
+    assert_eq!(card(&a).shortcut, Shortcut::Taken);
+    assert_eq!(a.hotkey(), Some(Hotkey::default()), "the choice stays");
+    a.event(Event::HotkeyRefused(false), 2010);
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+
+    a.event(Event::HotkeyRefused(true), 2020);
+    press_and_click_hotkey(&mut a, 2100);
+    assert_eq!(card(&a).shortcut, Shortcut::Recording);
+    let want = Hotkey::new(Mods::NONE, Code::F(9)).unwrap();
+    a.event(Event::Record(Record::Key(want)), 2200);
+    a.event(Event::HotkeyTried { key: want, free: true }, 2210);
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("F9".into())));
+
+    a.event(Event::HotkeyRefused(true), 2300);
+    press_and_click_hotkey(&mut a, 2400);
+    a.event(Event::Record(Record::Clear), 2500);
+    assert_eq!(card(&a).shortcut, Shortcut::Is(None));
+}
+
+#[test]
 fn esc_cancels_recording_and_a_second_esc_closes_the_settings() {
     for cancel_by_record in [true, false] {
         let mut a = settings();

@@ -220,6 +220,7 @@ impl Shell {
         self.ground_due(now);
         self.release_held_due(now);
         self.sync_tip(now);
+        self.sync_hotkey(now);
         self.step_frame(now);
         self.sync_cursor(now);
         self.write_due(now);
@@ -259,7 +260,8 @@ impl Shell {
         }
     }
 
-    fn sync_hotkey(&mut self) {
+    /// Before a frame is drawn: the settings show whether the shortcut works.
+    fn sync_hotkey(&mut self, now: i64) {
         if self.down.is_some_and(|vk| !keyboard::key_down(vk)) {
             self.down = None;
         }
@@ -268,11 +270,13 @@ impl Shell {
         let want = (!self.suspended() && !capturing)
             .then(|| self.app.hotkey().map(|k| keys::hotkey_vk(&k)))
             .flatten();
-        self.hub.set_hotkey(want);
+        let refused = !self.hub.set_hotkey(want);
+        if want.is_some() && refused != self.app.hotkey_refused() {
+            self.feed(Event::HotkeyRefused(refused), now);
+        }
     }
 
     fn sync_poll(&mut self) {
-        self.sync_hotkey();
         let input = poll::PollInput {
             suspended: self.suspended(),
             vis: self.app.vis(),

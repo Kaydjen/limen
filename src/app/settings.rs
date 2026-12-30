@@ -201,6 +201,7 @@ impl App {
             }
             Record::Clear => {
                 self.hotkey = None;
+                self.hotkey_refused = false;
                 s.shortcut = Shortcut::Rest;
                 self.dirty = true;
             }
@@ -212,6 +213,7 @@ impl App {
         let Some(s) = self.settings.as_mut().filter(|s| s.recording()) else { return };
         if free {
             self.hotkey = Some(key);
+            self.hotkey_refused = false;
             s.shortcut = Shortcut::Rest;
         } else {
             s.shortcut = Shortcut::Taken { until: now + TAKEN_MS };
@@ -585,6 +587,7 @@ impl App {
             games: self.core.games_once,
             autostart: s.autostart,
             shortcut: match s.shortcut {
+                Shortcut::Rest if self.hotkey_refused => view::Shortcut::Taken,
                 Shortcut::Rest => view::Shortcut::Is(self.hotkey.map(Hotkey::label)),
                 Shortcut::Recording => view::Shortcut::Recording,
                 Shortcut::Taken { .. } => view::Shortcut::Taken,
