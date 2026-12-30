@@ -640,6 +640,22 @@ fn exclusive_full_screen_holds_the_panel_back_until_it_is_left() {
 }
 
 #[test]
+fn a_locked_pc_rings_in_full_even_with_a_game_under_the_lock_screen() {
+    let mut a = app();
+    let t = open_expanded(&mut a);
+    click(&mut a, Hit::Round(Round::Mode), t + 380);
+    start_preset(&mut a, 0, t + 400);
+    a.event(Event::Front { blocked: true, exclusive: true, covered: true }, t + 500);
+    a.event(Event::Lock(true), t + 600);
+    let end = t + 400 + 5 * MINUTE;
+    let fx = a.event(Event::Tick, end);
+    assert!(fx.iter().any(|f| matches!(f, Effect::Alarm { volume: Some(_) })), "{fx:?}");
+    assert_eq!(a.vis(), Vis::Hidden, "no window over the game");
+    let fx = a.event(Event::Lock(false), end + 1000);
+    assert!(fx.contains(&Effect::Alarm { volume: None }), "the game is in front again");
+}
+
+#[test]
 fn setting_the_clock_moves_the_saved_deadline_but_not_the_countdown() {
     let mut app = App::new(Saved::default(), 1000, WALL);
     app.core.cd[0] = Countdown { kind: Kind::Running, deadline: 61_000, ..Countdown::idle(60) };

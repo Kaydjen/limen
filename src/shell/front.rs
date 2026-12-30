@@ -31,9 +31,14 @@ pub fn covered(since: &mut Option<i64>, f: &Front, now: i64) -> bool {
 
 impl Shell {
     pub(super) fn check_front(&mut self, now: i64) {
+        // the lock screen would pass for a game; what was in front before it still is
+        if self.locked {
+            self.next_front = now + front_interval(false);
+            return;
+        }
         let f = Front::query();
         let was_game = self.gate.active();
-        let game = self.gate.update(f.game);
+        let game = self.gate.see(&f);
         let cover = covered(&mut self.cursor_hidden_since, &f, now);
         let leaving = game && !f.game;
         self.next_front = now + front_interval(leaving);

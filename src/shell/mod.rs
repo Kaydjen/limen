@@ -194,7 +194,11 @@ impl Shell {
 
     fn set_suspended(&mut self, e: input::Event, on: bool, now: i64) {
         match e {
-            input::Event::SessionLock | input::Event::SessionUnlock => self.locked = on,
+            input::Event::SessionLock | input::Event::SessionUnlock => {
+                self.locked = on;
+                self.next_front = now;
+                self.feed(Event::Lock(on), now);
+            }
             _ => self.display_off = on,
         }
         self.watch.still = None;

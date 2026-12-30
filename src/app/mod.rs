@@ -103,6 +103,8 @@ pub enum Event {
     WindowsColour(Option<Rgb>),
     /// The PC is locked or goes to sleep, or the display goes off.
     Suspend,
+    /// The PC was locked or unlocked. Nobody plays on a locked one: its sounds are not cut down as in a game.
+    Lock(bool),
     /// The system shows clock times with 12 hours or with 24.
     TimeFormat { h12: bool },
     /// A key pressed while recording a new shortcut.
@@ -229,6 +231,7 @@ pub struct App {
     buttons: bool,
     pressed: bool,
     front: Front,
+    locked: bool,
     panel_drag: bool,
     hover: Option<Hit>,
     hover_mix: Tween,
@@ -343,6 +346,7 @@ impl App {
             buttons: false,
             pressed: false,
             front: Front::default(),
+            locked: false,
             panel_drag: false,
             hover: None,
             hover_mix: Tween::linear(HOVER_MS),
@@ -1013,8 +1017,12 @@ impl App {
                     self.close_settings(fx);
                 }
                 // the sound rules know about a game before the panel reacts to it
-                self.dispatch(Msg::Game(exclusive), now, fx);
+                self.dispatch(Msg::Game(exclusive && !self.locked), now, fx);
                 self.panel(now, fx, |sm, c, now| sm.on_front(c, now));
+            }
+            Event::Lock(on) => {
+                self.locked = on;
+                self.dispatch(Msg::Game(self.front.exclusive && !on), now, fx);
             }
             Event::Screen { w, h } => {
                 // a drag to another monitor keeps the settings, a change of the display ends them
