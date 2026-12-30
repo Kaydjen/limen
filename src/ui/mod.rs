@@ -187,6 +187,7 @@ mod tests {
                 hue: 0,
                 games: true,
                 autostart: false,
+                shortcut: Shortcut::Is(Some("Ins".into())),
                 hover: Some(SetHit::Theme(0)),
                 held: None,
             };
@@ -296,6 +297,51 @@ mod tests {
         assert_eq!(pm.height(), ((h + 2.0 * TIP_MARGIN) * 2.0) as u32);
         assert!(pm.data().chunks(4).any(|p| p[0] > 150), "it has text");
         assert_eq!(pm.pixel(0, 0).unwrap().alpha(), 0);
+    }
+
+    #[test]
+    fn the_longest_shortcut_label_never_touches_its_row_name() {
+        let Some(mut r) = renderer() else { return };
+        let rect = Area { x: 0.0, y: 0.0, w: SET_W, h: SET_H };
+        let longest = "Ctrl+Alt+Shift+Win+Pause";
+        let base = Settings {
+            rect,
+            right: true,
+            tab: Tab::Themes,
+            name: Tab::Themes,
+            same: None,
+            faint: [false; 7],
+            ground: Face::Colour([0, 0, 0]),
+            themes: vec![[[0, 0, 0], [255, 0, 0], [255, 255, 255]]; 5],
+            ring: 0,
+            swatches: Vec::new(),
+            chosen: None,
+            lines: vec![SetLine { line: Line::Glass, at: 0.0, rest: false }],
+            hue: 0,
+            games: true,
+            autostart: false,
+            shortcut: Shortcut::Is(Some(longest.into())),
+            hover: None,
+            held: None,
+        };
+        let empty = Settings { shortcut: Shortcut::Is(Some(String::new())), ..base.clone() };
+        for s in [1.0f32, 2.25] {
+            let mut both = Pixmap::new((SET_W * s).round() as u32, (SET_H * s).round() as u32).unwrap();
+            let mut only_label = Pixmap::new(both.width(), both.height()).unwrap();
+            r.draw_settings(&base, s, &mut both);
+            r.draw_settings(&empty, s, &mut only_label);
+            let y0 = (243.0 * s).floor() as u32;
+            let y1 = (267.0 * s).ceil() as u32;
+            let label_right = (0..only_label.width())
+                .filter(|&x| (y0..y1).any(|y| only_label.pixel(x, y).unwrap().red() > 0))
+                .max()
+                .expect("label pixels");
+            let value_left = (0..both.width())
+                .filter(|&x| (y0..y1).any(|y| both.pixel(x, y).unwrap() != only_label.pixel(x, y).unwrap()))
+                .min()
+                .expect("value pixels");
+            assert!(value_left > label_right + (8.0 * s) as u32, "scale {s}: label ends at {label_right}, value starts at {value_left}");
+        }
     }
 
     #[test]

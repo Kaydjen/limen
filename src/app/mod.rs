@@ -17,6 +17,7 @@ mod tip;
 use crate::consts::*;
 use crate::core::{self, Countdown, Id, Kind, Msg, Repeat, State};
 use crate::geometry::{self, Place, Rect, Screen, Size};
+use crate::hotkey::{Hotkey, Record};
 use crate::look::{self, Look};
 use crate::panel::{Ctx, PanelSM};
 use crate::picker::{self, Key, Out, Picker};
@@ -104,6 +105,10 @@ pub enum Event {
     Suspend,
     /// The system shows clock times with 12 hours or with 24.
     TimeFormat { h12: bool },
+    /// A key pressed while recording a new shortcut.
+    Record(Record),
+    /// Whether the system let us register a shortcut that was tried.
+    HotkeyTried { key: Hotkey, free: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +136,8 @@ pub enum Effect {
     ReadAutostart,
     /// Turn starting with the system on or off, then answer with `Autostart`.
     ToggleAutostart,
+    /// Check whether the system lets us register this global shortcut; `HotkeyTried` answers.
+    TryHotkey(Hotkey),
     /// A drag of the panel or of a line ends without its release.
     EndDrag,
     Quit,
@@ -180,6 +187,7 @@ struct Persisted {
     place: Place,
     presets: [i64; 3],
     look: Look,
+    hotkey: Option<Hotkey>,
 }
 
 /// Switching the countdown by resting the pointer on its dot.
@@ -203,6 +211,7 @@ pub struct App {
     rounds: RoundsState,
     presets: Presets,
     look: Look,
+    hotkey: Option<Hotkey>,
     tip: TipTimer,
     dots: Dots,
     /// The wheel over the volume.
@@ -321,6 +330,7 @@ impl App {
             rounds: RoundsState::default(),
             presets: Presets::new(saved.presets),
             look: saved.look,
+            hotkey: saved.hotkey,
             tip: TipTimer::default(),
             dots: Dots::default(),
             level_turn: Notch::default(),
@@ -372,7 +382,16 @@ impl App {
             games_once: self.core.games_once,
             presets: self.presets.kept(),
             look: self.kept_look(),
+            hotkey: self.hotkey,
         }
+    }
+
+    pub fn hotkey(&self) -> Option<Hotkey> {
+        self.hotkey
+    }
+
+    pub fn recording(&self) -> bool {
+        self.settings.as_ref().is_some_and(|s| s.recording())
     }
 
     pub fn vis(&self) -> Vis {
@@ -568,6 +587,7 @@ impl App {
         at.extend(self.dots.waiting.map(|(_, since)| since + DOT_MS));
         at.extend(self.tip.due());
         at.extend(self.walk_wake(now));
+        at.extend(self.shortcut_wake());
         at.extend(self.settings_tweens().filter_map(|t| t.end(now)));
         at.extend(self.test_until);
         if self.sm.vis == Vis::Expanded && self.picker.editing().is_some() {
@@ -620,7 +640,7 @@ impl App {
 
     fn persisted(&self) -> Persisted {
         let c = &self.core;
-        Persisted { cd: c.cd.clone(), vol: c.vol, muted: c.muted, nonstop: c.nonstop, games_once: c.games_once, pinned: c.pinned, place: self.place, presets: self.presets.kept(), look: self.kept_look() }
+        Persisted { cd: c.cd.clone(), vol: c.vol, muted: c.muted, nonstop: c.nonstop, games_once: c.games_once, pinned: c.pinned, place: self.place, presets: self.presets.kept(), look: self.kept_look(), hotkey: self.hotkey }
     }
 
     /// The chosen colours, as long as a line is dragged the ones from before it: they are written on release.
@@ -766,6 +786,7 @@ impl App {
     }
 
     fn tick(&mut self, now: i64, fx: &mut Vec<Effect>) {
+        self.shortcut_tick(now);
         if self.test_until.is_some_and(|t| now >= t) {
             self.test_until = None;
             self.dirty = true;
@@ -875,11 +896,13 @@ impl App {
                 self.tip.dismiss(now);
                 self.close_menu();
                 self.come_back();
+                self.cancel_recording();
                 self.on_press(hit);
             }
             Event::Click(hit) => {
                 self.tip.dismiss(now);
                 self.pressed = false;
+                self.cancel_recording();
                 match self.sm.vis {
                     Vis::Preview => self.click_preview(hit, now, fx),
                     Vis::Expanded => self.click_expanded(hit, now, fx),
@@ -889,6 +912,7 @@ impl App {
             Event::RightPress => self.right_press(now),
             Event::RightClick { hit, spot } => {
                 self.come_back();
+                self.cancel_recording();
                 self.tip.dismiss(now);
                 let closed = std::mem::take(&mut self.press_closed_menu);
                 self.right_click(hit, spot, closed, now, fx);
@@ -930,6 +954,7 @@ impl App {
             Event::OutsidePress => {
                 self.return_focus = false;
                 self.pressed = false;
+                self.cancel_recording();
                 // the press may be the right button's, whose own news comes a moment later
                 if self.close_menu() {
                     self.menu_lost_at = Some(now);
@@ -942,13 +967,15 @@ impl App {
                 }
                 self.panel(now, fx, |sm, c, now| sm.on_down(c, now));
             }
+            Event::Record(rec) => self.record_shortcut(rec, fx),
+            Event::HotkeyTried { key, free } => self.hotkey_tried(key, free, now),
             Event::Key(key) if self.menu.is_some() => {
                 if key == Key::Escape {
                     self.close_menu();
                 }
             }
             Event::Key(key) if self.settings.is_some() => {
-                if key == Key::Escape {
+                if key == Key::Escape && !self.cancel_recording() {
                     self.close_settings(fx);
                 }
             }

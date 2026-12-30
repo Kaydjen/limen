@@ -11,6 +11,14 @@ use crate::view::{Face, SetHit, SetLine, Tab};
 /// Where in a thing the drawn pointer stands, in shares of its width and height.
 const GHOST_AT: (f32, f32) = (0.62, 0.55);
 
+/// State of the shortcut row while settings are open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    Rest,
+    Recording,
+    Taken { until: i64 },
+}
+
 /// What the settings keep while they are open.
 pub(super) struct Settings {
     tab: Tab,
@@ -23,6 +31,7 @@ pub(super) struct Settings {
     hover: Option<SetHit>,
     /// What the system says about starting with Windows.
     autostart: bool,
+    shortcut: Shortcut,
     /// A window of another program has the keyboard.
     pub(super) away: bool,
     /// The wheel over a line.
@@ -45,6 +54,7 @@ impl Settings {
             point: None,
             hover: None,
             autostart: false,
+            shortcut: Shortcut::Rest,
             away: false,
             turn: Notch::default(),
             turned_line: LookLine::Glass,
@@ -52,6 +62,10 @@ impl Settings {
             ghost: None,
             lit: Tween::eased(HOVER_MS),
         }
+    }
+
+    pub(super) fn recording(&self) -> bool {
+        self.shortcut == Shortcut::Recording
     }
 }
 
@@ -161,10 +175,64 @@ impl App {
         s.away = true;
         s.tried = None;
         s.point = None;
+        if s.recording() {
+            s.shortcut = Shortcut::Rest;
+        }
         if s.held.take().is_some() {
             fx.push(Effect::EndDrag);
         }
         self.dirty = true;
+    }
+
+    /// Ends recording a shortcut without changing what is saved; returns whether it was recording.
+    pub(super) fn cancel_recording(&mut self) -> bool {
+        let Some(s) = self.settings.as_mut().filter(|s| s.recording()) else { return false };
+        s.shortcut = Shortcut::Rest;
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn record_shortcut(&mut self, rec: Record, fx: &mut Vec<Effect>) {
+        let Some(s) = self.settings.as_mut().filter(|s| s.recording()) else { return };
+        match rec {
+            Record::Cancel => {
+                s.shortcut = Shortcut::Rest;
+                self.dirty = true;
+            }
+            Record::Clear => {
+                self.hotkey = None;
+                s.shortcut = Shortcut::Rest;
+                self.dirty = true;
+            }
+            Record::Key(key) => fx.push(Effect::TryHotkey(key)),
+        }
+    }
+
+    pub(super) fn hotkey_tried(&mut self, key: Hotkey, free: bool, now: i64) {
+        let Some(s) = self.settings.as_mut().filter(|s| s.recording()) else { return };
+        if free {
+            self.hotkey = Some(key);
+            s.shortcut = Shortcut::Rest;
+        } else {
+            s.shortcut = Shortcut::Taken { until: now + TAKEN_MS };
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn shortcut_wake(&self) -> Option<i64> {
+        match self.settings.as_ref()?.shortcut {
+            Shortcut::Taken { until } => Some(until),
+            _ => None,
+        }
+    }
+
+    pub(super) fn shortcut_tick(&mut self, now: i64) {
+        if let Some(s) = self.settings.as_mut()
+            && matches!(s.shortcut, Shortcut::Taken { until } if now >= until)
+        {
+            s.shortcut = Shortcut::Rest;
+            self.dirty = true;
+        }
     }
 
     /// A button went down on the card or on the panel: the user is back.
@@ -207,6 +275,9 @@ impl App {
     }
 
     pub(super) fn click_settings(&mut self, hit: SetHit, now: i64, fx: &mut Vec<Effect>) {
+        if hit != SetHit::Hotkey {
+            self.cancel_recording();
+        }
         let windows = self.windows;
         let Some(s) = self.settings.as_mut() else { return };
         // a line has its own events, empty space does nothing
@@ -225,6 +296,12 @@ impl App {
             (SetHit::Same, Tab::Group(g)) if g.can_follow() => self.look.wear(g, Choice::Same, windows),
             (SetHit::Games, _) => self.dispatch(Msg::GamesOnce(!self.core.games_once), now, fx),
             (SetHit::Autostart, _) => fx.push(Effect::ToggleAutostart),
+            (SetHit::Hotkey, _) => {
+                s.shortcut = match s.shortcut {
+                    Shortcut::Recording => Shortcut::Rest,
+                    Shortcut::Rest | Shortcut::Taken { .. } => Shortcut::Recording,
+                };
+            }
             _ => {}
         }
     }
@@ -240,6 +317,10 @@ impl App {
 
     pub(super) fn press_settings(&mut self, hit: SetHit, along: f32) {
         self.come_back();
+        // a press on the shortcut row itself lets its click toggle recording
+        if hit != SetHit::Hotkey {
+            self.cancel_recording();
+        }
         let SetHit::Line(line) = hit else { return };
         if self.line_group(line).is_none() {
             return;
@@ -503,6 +584,11 @@ impl App {
             hue,
             games: self.core.games_once,
             autostart: s.autostart,
+            shortcut: match s.shortcut {
+                Shortcut::Rest => view::Shortcut::Is(self.hotkey.map(Hotkey::label)),
+                Shortcut::Recording => view::Shortcut::Recording,
+                Shortcut::Taken { .. } => view::Shortcut::Taken,
+            },
             hover: s.hover,
             held: s.held.map(|(line, _)| line),
         })

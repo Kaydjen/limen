@@ -85,6 +85,7 @@ impl Shell {
             watch: Watch::default(),
             tip: None,
             turning: false,
+            down: None,
             h12: false,
             next_front: now,
             cursor_hidden_since: None,
@@ -119,8 +120,10 @@ impl Shell {
     /// Everything we started is stopped and every held key and button given back.
     pub(super) fn finish(&mut self) {
         self.write_state(now_ms());
+        self.down = None;
+        input::set_capturing(false);
         keyboard::release();
-        self.hub.set_hotkey(false);
+        self.hub.set_hotkey(None);
         self.poll = None;
         self.cards.destroy();
         self.sound.stop();
@@ -220,6 +223,9 @@ impl Shell {
     }
 
     pub(super) fn on_hotkey(&mut self, now: i64) {
+        if self.app.recording() {
+            return;
+        }
         self.check_front(now);
         if self.suspended() {
             return;

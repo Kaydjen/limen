@@ -2,7 +2,7 @@
 
 use super::{Shell, now_ms};
 use crate::app::Event;
-use crate::platform::windows::{Front, keyboard};
+use crate::platform::windows::{Front, input, keyboard};
 use super::cards::Cards;
 use super::mouse::Mouse;
 use super::poll::front_interval;
@@ -53,7 +53,9 @@ impl Shell {
         self.watch.in_strip = false;
         self.watch.right = false;
         self.watch.still = None;
-        self.hub.set_hotkey(false);
+        self.down = None;
+        input::set_capturing(false);
+        self.hub.set_hotkey(None);
         keyboard::release();
         self.cards.destroy();
         self.tip = None;

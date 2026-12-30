@@ -67,6 +67,8 @@ pub struct Shell {
     tip: Option<Hit>,
     /// The pointer is the up-down arrow.
     turning: bool,
+    /// Key of the latest captured `Combo`: recording stays on until it is released so a repeat cannot fire.
+    down: Option<u32>,
     /// Clock times are shown with 12 hours.
     h12: bool,
     next_front: i64,
@@ -140,6 +142,14 @@ impl Shell {
                     self.feed(Event::Key(k), now);
                 }
             }
+            E::Combo { vk, mods } => {
+                self.down = Some(vk);
+                if self.app.recording()
+                    && let Some(rec) = keys::record(vk, mods)
+                {
+                    self.feed(Event::Record(rec), now);
+                }
+            }
             E::FocusLost { win } => self.on_focus_lost(win, now),
             // another display ends the settings and the menu, a window that moved to another monitor does not
             E::DisplayChanged => {
@@ -147,7 +157,10 @@ impl Shell {
                 self.refresh_monitor(now);
             }
             E::DpiChanged { .. } => self.refresh_monitor(now),
-            E::Suspending => self.feed(Event::Suspend, now),
+            E::Suspending => {
+                self.down = None;
+                self.feed(Event::Suspend, now);
+            }
             E::SettingChanged => {
                 self.read_time_format(now);
                 self.read_accent_colour(now);
@@ -165,6 +178,7 @@ impl Shell {
     }
 
     fn on_focus_lost(&mut self, win: WinId, now: i64) {
+        self.down = None;
         if keyboard::holds(win) {
             keyboard::release();
             // the window that took the keyboard may have come over the panel
@@ -185,6 +199,7 @@ impl Shell {
         }
         self.watch.still = None;
         if on {
+            self.down = None;
             self.feed(Event::Suspend, now);
             self.feed(Event::Pointer { pos: None, buttons: false }, now);
         }
@@ -240,8 +255,20 @@ impl Shell {
         }
     }
 
+    fn sync_hotkey(&mut self) {
+        if self.down.is_some_and(|vk| !keyboard::key_down(vk)) {
+            self.down = None;
+        }
+        let capturing = self.app.recording() || self.down.is_some();
+        input::set_capturing(capturing);
+        let want = (!self.suspended() && !capturing)
+            .then(|| self.app.hotkey().map(|k| keys::hotkey_vk(&k)))
+            .flatten();
+        self.hub.set_hotkey(want);
+    }
+
     fn sync_poll(&mut self) {
-        self.hub.set_hotkey(!self.suspended());
+        self.sync_hotkey();
         let input = poll::PollInput {
             suspended: self.suspended(),
             vis: self.app.vis(),

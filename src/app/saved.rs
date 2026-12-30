@@ -3,6 +3,7 @@
 use crate::consts::*;
 use crate::core::{Countdown, Kind};
 use crate::geometry::{Anchor, Edge, Place};
+use crate::hotkey::Hotkey;
 use crate::look::{self, Choice, GROUPS, Look, Outfit, Wear};
 
 const DAY_MS: i64 = 86_400_000;
@@ -34,6 +35,7 @@ pub struct Saved {
     /// The three presets in seconds, shared by both countdowns.
     pub presets: [i64; 3],
     pub look: Look,
+    pub hotkey: Option<Hotkey>,
 }
 
 impl SavedCd {
@@ -55,6 +57,7 @@ impl Default for Saved {
             games_once: true,
             presets: PRESETS_DEF,
             look: Look::default(),
+            hotkey: Some(Hotkey::default()),
         }
     }
 }
@@ -179,6 +182,7 @@ impl Saved {
         line("offset", self.place.offset.to_string());
         line("pinned", self.pinned.to_string());
         line("games_once", self.games_once.to_string());
+        line("hotkey", self.hotkey.map_or_else(|| "off".into(), Hotkey::label));
         line("presets", self.presets.map(|p| p.to_string()).join(","));
         line(&format!("{LOOK}glass"), self.look.glass.to_string());
         let outfits = [(LOOK, Some(&self.look.groups)), (MIX, self.look.mix.as_ref())];
@@ -234,6 +238,7 @@ impl Saved {
             }
             "pinned" => self.pinned = parse_bool(v).unwrap_or(self.pinned),
             "games_once" => self.games_once = parse_bool(v).unwrap_or(self.games_once),
+            "hotkey" => self.hotkey = (v != "off").then(|| Hotkey::parse(v).unwrap_or_default()),
             "presets" => self.presets = parse_presets(v).unwrap_or(PRESETS_DEF),
             "look_glass" => self.look.glass = v.parse().ok().filter(|&n| n <= look::MAX_GLASS).unwrap_or(0),
             _ if key.starts_with(LOOK) => self.set_look(&key[LOOK.len()..], v),

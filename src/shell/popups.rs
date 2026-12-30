@@ -116,8 +116,15 @@ impl Shell {
             Input::MouseLeave { win } => self.popup_leave(win, now),
             Input::LeftDown { win, x, y } => self.popup_down(win, (x, y), now),
             Input::LeftUp { win, x, y } => self.popup_up(win, (x, y), now),
-            // the right button does nothing on them, and nothing lets it through
-            Input::RightDown { win, .. } | Input::RightUp { win, .. } => self.cards.popup_of(win).is_some(),
+            // the right button opens no menu on them, and on the card it still cancels recording
+            Input::RightDown { win, .. } => {
+                let Some(popup) = self.cards.popup_of(win) else { return false };
+                if popup == Popup::Card {
+                    self.feed(Event::RightPress, now);
+                }
+                true
+            }
+            Input::RightUp { win, .. } => self.cards.popup_of(win).is_some(),
             Input::Wheel { x, y, delta, .. } => self.popup_wheel((x, y), delta, now),
             Input::CaptureLost { .. } => self.popup_lost(now),
             _ => false,

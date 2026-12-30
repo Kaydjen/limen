@@ -6,6 +6,7 @@ pub mod backdrop;
 pub mod consts;
 pub mod core;
 pub mod geometry;
+pub mod hotkey;
 pub mod look;
 pub mod panel;
 pub mod picker;

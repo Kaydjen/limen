@@ -11,7 +11,7 @@ use super::shapes::{Rect, fill_rrect, mix, paint, rrect};
 use super::text::Weight;
 use crate::consts::*;
 use crate::look::{self, Choice, Group, Line};
-use crate::view::{Face, SetHit, SetLine, Settings, Tab};
+use crate::view::{Face, SetHit, SetLine, Settings, Shortcut, Tab};
 
 // ---- places, card-relative logical px ----
 
@@ -32,11 +32,12 @@ const THEME_ROW: Rect = Rect::new(14.0, 100.0, 188.0, 40.0);
 const THEME_ROW_SIX: Rect = Rect::new(10.0, 100.0, 196.0, 40.0);
 const HUE: Rect = Rect::new(LEFT, 121.0, 176.0, 18.0);
 const STRENGTH: Rect = Rect::new(LEFT, 142.0, 176.0, 18.0);
-const GLASS: Rect = Rect::new(112.0, 187.0, 84.0, 18.0);
+const GLASS: Rect = Rect::new(112.0, 172.0, 84.0, 18.0);
 /// The middle of the line "See-through".
-const GLASS_Y: f32 = 196.0;
-const GAMES: Rect = Rect::new(LEFT, 212.0, 176.0, 24.0);
-const AUTOSTART: Rect = Rect::new(LEFT, 238.0, 176.0, 24.0);
+const GLASS_Y: f32 = 181.0;
+const GAMES: Rect = Rect::new(LEFT, 195.0, 176.0, 24.0);
+const AUTOSTART: Rect = Rect::new(LEFT, 219.0, 176.0, 24.0);
+const HOTKEY: Rect = Rect::new(LEFT, 243.0, 176.0, 24.0);
 /// A line: its track and its handle, from the top of the line.
 const TRACK_Y: f32 = 7.0;
 const TRACK_H: f32 = 4.0;
@@ -109,6 +110,8 @@ pub fn hit_settings(v: &Settings, x: f32, y: f32) -> SetHit {
         SetHit::Games
     } else if within(AUTOSTART, x, y) {
         SetHit::Autostart
+    } else if within(HOTKEY, x, y) {
+        SetHit::Hotkey
     } else {
         SetHit::Body
     }
@@ -132,6 +135,8 @@ const SIGN_SIZE: f32 = 17.0;
 /// Text of "Same as Time", then its dot: the room before it, its size and the room after it.
 const SAME_GAP: f32 = 7.0;
 const SAME_AFTER: f32 = 5.0;
+/// Least space between "Shortcut" and its value when the value shrinks to fit.
+const SHORTCUT_GAP: f32 = 12.0;
 const DOT: f32 = 8.0;
 const DOT_RING: f32 = 1.5;
 /// How much of `over` marks the chosen tab, and edges a circle.
@@ -192,8 +197,31 @@ impl Renderer {
             self.left_text(pm, Weight::Regular, text, EM, (r.x, r.cy()), ink, scale);
             mark(pm, (RIGHT - SAME_AFTER - DOT / 2.0, r.cy()), on, p.ui_hover, p.steps[5], scale);
         }
+        self.shortcut_row(v, scale, pm);
         self.flush(scale, pm);
         self.waiting = None;
+    }
+
+    fn shortcut_row(&mut self, v: &Settings, s: f32, pm: &mut Pixmap) {
+        let p = self.palette;
+        let hovered = v.hover == Some(SetHit::Hotkey);
+        let label = "Shortcut";
+        let label_ink = if hovered { p.ui_hover } else { p.steps[2] };
+        self.left_text(pm, Weight::Regular, label, EM, (HOTKEY.x, HOTKEY.cy()), label_ink, s);
+        let value = match &v.shortcut {
+            Shortcut::Is(Some(text)) => text.as_str(),
+            Shortcut::Is(None) => "Off",
+            Shortcut::Recording => "Press key",
+            Shortcut::Taken => "Taken",
+        };
+        let value_ink = if hovered || !matches!(v.shortcut, Shortcut::Is(_)) { p.ui_hover } else { p.steps[2] };
+        let label_w = self.width(Weight::Regular, label, EM, s);
+        let right = RIGHT - SAME_AFTER;
+        let room = (right - (HOTKEY.x + label_w + SHORTCUT_GAP)).max(1.0);
+        let full_w = self.width(Weight::Regular, value, EM, s);
+        let em = if full_w > room { EM * room / full_w } else { EM };
+        let draw_w = self.width(Weight::Regular, value, em, s);
+        self.text(pm, Weight::Regular, value, em, (right - draw_w / 2.0, HOTKEY.cy()), value_ink, 1.0, s);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -539,6 +567,7 @@ mod tests {
             hue: 200,
             games: false,
             autostart: true,
+            shortcut: Shortcut::Is(Some("Ins".into())),
             hover: None,
             held: None,
         }
@@ -565,6 +594,7 @@ mod tests {
             assert_eq!(hue == SetHit::Line(Line::Hue), v.tab != Tab::Themes);
             assert_eq!(hit_settings(&v, 100.0, GAMES.cy()), SetHit::Games);
             assert_eq!(hit_settings(&v, 100.0, AUTOSTART.cy()), SetHit::Autostart);
+            assert_eq!(hit_settings(&v, 100.0, HOTKEY.cy()), SetHit::Hotkey);
             assert_eq!(hit_settings(&v, -5.0, 100.0), SetHit::Body);
         }
         let v = view(Tab::Group(Group::Accent));
@@ -573,6 +603,15 @@ mod tests {
         six.themes.push(six.themes[0]);
         assert_eq!(hit_settings(&six, THEME_ROW_SIX.x + 1.0, 101.0), SetHit::Theme(0));
         assert_eq!(hit_settings(&six, THEME_ROW_SIX.x + THEME_ROW_SIX.w - 1.0, 101.0), SetHit::Theme(5));
+    }
+
+    #[test]
+    fn the_bottom_rows_do_not_overlap_one_another_or_strength() {
+        let rows = [STRENGTH, GLASS, GAMES, AUTOSTART, HOTKEY];
+        for pair in rows.windows(2) {
+            assert!(pair[0].y + pair[0].h <= pair[1].y, "{:?} overlaps {:?}", pair[0], pair[1]);
+        }
+        const { assert!(HOTKEY.y + HOTKEY.h <= SET_H) };
     }
 
     #[test]

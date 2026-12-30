@@ -13,12 +13,14 @@ use windows_sys::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegi
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_NOREPEAT, RegisterHotKey, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey, VK_INSERT,
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, TME_LEAVE,
+    TRACKMOUSEEVENT, TrackMouseEvent, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::keyboard;
 use super::util::{NAME, wide};
+use crate::hotkey::Mods;
 
 /// The window an event belongs to (its handle).
 pub type WinId = isize;
@@ -36,6 +38,8 @@ pub enum Event {
     CaptureLost { win: WinId },
     KeyDown { win: WinId, vk: u32 },
     Char { win: WinId, ch: char },
+    /// A key pressed while recording a shortcut, with the modifiers held at that moment.
+    Combo { vk: u32, mods: Mods },
     FocusLost { win: WinId },
     DpiChanged { win: WinId, dpi: u32 },
     DisplayChanged,
@@ -83,6 +87,12 @@ thread_local! {
     static HIGH_SURROGATE: Cell<u16> = const { Cell::new(0) };
     /// Our windows show the up-down arrow in place of the ordinary one.
     static TURNING: Cell<bool> = const { Cell::new(false) };
+    /// Key presses become `Combo` events and do not reach `DefWindowProcW`.
+    static CAPTURING: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_capturing(on: bool) {
+    CAPTURING.set(on);
 }
 
 fn cursor(turning: bool) -> HCURSOR {
@@ -268,6 +278,18 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         push(Event::Quit);
         return 0;
     }
+    if CAPTURING.get() {
+        match msg {
+            // Read modifiers here, before the keys can be released ahead of the loop.
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                push(Event::Combo { vk: wp as u32, mods: keyboard::mods() });
+                return 0;
+            }
+            // Swallow without DefWindowProcW so Alt+key does not beep and Alt+F4 does not close.
+            WM_CHAR | WM_SYSCHAR => return 0,
+            _ => {}
+        }
+    }
     if let Some(e) = translate(hwnd, msg, wp, lp) {
         push(e);
     }
@@ -303,12 +325,19 @@ pub(super) fn create_window(ex_style: u32, w: i32, h: i32) -> HWND {
     }
 }
 
+fn mod_flags(m: Mods) -> u32 {
+    (if m.ctrl { MOD_CONTROL } else { 0 })
+        | (if m.alt { MOD_ALT } else { 0 })
+        | (if m.shift { MOD_SHIFT } else { 0 })
+        | (if m.win { MOD_WIN } else { 0 })
+}
+
 /// The hidden window that owns the tray, the timers and the system messages. It stays for
 /// the whole run; the windows we draw may come and go.
 pub struct Hub {
     hwnd: HWND,
     power: isize,
-    hotkey: bool,
+    hotkey: Option<(Mods, u32)>,
 }
 
 impl Hub {
@@ -323,24 +352,25 @@ impl Hub {
             WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
             RegisterPowerSettingNotification(hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE)
         };
-        Some(Hub { hwnd, power, hotkey: false })
+        Some(Hub { hwnd, power, hotkey: None })
     }
 
-    /// Registers or unregisters the global call hotkey (Numpad `0 / Ins` when NumLock is off).
-    pub fn set_hotkey(&mut self, on: bool) {
-        if self.hotkey == on {
-            return;
+    /// Registers or unregisters the global shortcut. Returns whether the wanted state holds.
+    pub fn set_hotkey(&mut self, want: Option<(Mods, u32)>) -> bool {
+        if self.hotkey == want {
+            return true;
         }
         // SAFETY: `self.hwnd` is our own hub window; `HOTKEY_ID` is unique to it.
         unsafe {
-            if on {
-                if RegisterHotKey(self.hwnd, HOTKEY_ID, MOD_NOREPEAT, u32::from(VK_INSERT)) != 0 {
-                    self.hotkey = true;
-                }
-            } else {
+            if self.hotkey.take().is_some() {
                 UnregisterHotKey(self.hwnd, HOTKEY_ID);
-                self.hotkey = false;
             }
+            let Some((mods, vk)) = want else { return true };
+            let ok = RegisterHotKey(self.hwnd, HOTKEY_ID, mod_flags(mods) | MOD_NOREPEAT, vk) != 0;
+            if ok {
+                self.hotkey = Some((mods, vk));
+            }
+            ok
         }
     }
 
@@ -355,7 +385,7 @@ impl Hub {
 
 impl Drop for Hub {
     fn drop(&mut self) {
-        self.set_hotkey(false);
+        self.set_hotkey(None);
         // SAFETY: undoes what `new` did, on the same window.
         unsafe {
             if self.power != 0 {

@@ -1,8 +1,10 @@
 //! Feeding the app and doing what it answers.
 
-use super::{Shell, now_ms};
 use super::ground::HOLD_MS;
+use super::keys;
+use super::{Shell, now_ms};
 use crate::app::{Card, Effect, Event, KeyboardFor};
+use crate::hotkey::Hotkey;
 use crate::panel::Vis;
 use crate::platform::windows::{keyboard, system};
 
@@ -22,6 +24,7 @@ struct Batch {
     recolour: bool,
     read_autostart: bool,
     toggle_autostart: bool,
+    try_hotkey: Option<Hotkey>,
 }
 
 impl Shell {
@@ -37,6 +40,13 @@ impl Shell {
         }
         if batch.read_autostart || batch.toggle_autostart {
             self.feed(Event::Autostart(system::autostart_enabled()), now);
+        }
+        if let Some(key) = batch.try_hotkey
+            && !self.suspended()
+        {
+            let free = self.hub.set_hotkey(Some(keys::hotkey_vk(&key)));
+            self.hub.set_hotkey(None);
+            self.feed(Event::HotkeyTried { key, free }, now);
         }
     }
 
@@ -68,6 +78,7 @@ impl Shell {
             Effect::Recolour => batch.recolour = true,
             Effect::ReadAutostart => batch.read_autostart = true,
             Effect::ToggleAutostart => batch.toggle_autostart = true,
+            Effect::TryHotkey(key) => batch.try_hotkey = Some(key),
             Effect::EndDrag => self.end_drag(),
             Effect::Quit => self.quit = true,
         }

@@ -283,7 +283,16 @@ pub enum SetHit {
     Line(Line),
     Games,
     Autostart,
+    Hotkey,
     Body,
+}
+
+/// What the shortcut row of the settings card shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    Is(Option<String>),
+    Recording,
+    Taken,
 }
 
 /// What a circle of the colours is filled with.
@@ -331,6 +340,7 @@ pub struct Settings {
     pub hue: u16,
     pub games: bool,
     pub autostart: bool,
+    pub shortcut: Shortcut,
     pub hover: Option<SetHit>,
     /// The line that is being dragged.
     pub held: Option<Line>,

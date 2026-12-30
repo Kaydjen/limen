@@ -125,6 +125,8 @@ pub const WALK_LIGHT_MS: i64 = 260;
 /// The countdown that the panel shows while none runs, s.
 pub const SAMPLE_LEFT: i64 = 754;
 pub const SAMPLE_TOTAL: i64 = 1500;
+/// How long "Taken" stays on the shortcut row after another program held the key.
+pub const TAKEN_MS: i64 = 1500;
 
 // ---- menu ----
 

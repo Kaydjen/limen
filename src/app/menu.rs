@@ -43,6 +43,7 @@ impl App {
     }
 
     pub(super) fn open_menu(&mut self, spot: Spot, now: i64) {
+        self.cancel_recording();
         let show = (self.sm.vis == Vis::Hidden).then_some(MenuItem::Show);
         let items: Vec<MenuItem> = show.into_iter().chain([MenuItem::Pin, MenuItem::Settings, MenuItem::Quit]).collect();
         let rect = menu_rect(spot, items.len());
@@ -60,6 +61,7 @@ impl App {
     /// The right button went down, on something of ours or on the tray icon. A press that closes the menu
     /// opens none; the menu may also have gone a moment before, when this very press took its focus.
     pub(super) fn right_press(&mut self, now: i64) {
+        self.cancel_recording();
         let just_lost = self.menu_lost_at.take().is_some_and(|t| now - t < MENU_REOPEN_MS);
         self.press_closed_menu = self.close_menu() || just_lost;
     }

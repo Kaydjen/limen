@@ -5,7 +5,9 @@
 use std::cell::Cell;
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_SHIFT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowThreadProcessId, IsWindow, SetForegroundWindow,
@@ -13,6 +15,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::input::{WinId, set_typing};
 use super::layer::Layer;
+use crate::hotkey::Mods;
 
 thread_local! {
     static PREVIOUS: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
@@ -78,10 +81,25 @@ pub fn release() {
     }
 }
 
+/// Whether a key is held, as the thread's message queue last saw it.
+pub fn key_down(vk: u32) -> bool {
+    // SAFETY: a plain query of this thread's key state.
+    unsafe { GetKeyState(vk as i32) < 0 }
+}
+
 /// Whether Shift is held, as the message being handled saw it.
 pub fn shift_down() -> bool {
-    // SAFETY: a plain query.
-    unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }
+    key_down(u32::from(VK_SHIFT))
+}
+
+/// The modifiers held right now, as the message being handled saw them.
+pub fn mods() -> Mods {
+    Mods {
+        ctrl: key_down(u32::from(VK_CONTROL)),
+        alt: key_down(u32::from(VK_MENU)),
+        shift: key_down(u32::from(VK_SHIFT)),
+        win: key_down(u32::from(VK_LWIN)) || key_down(u32::from(VK_RWIN)),
+    }
 }
 
 #[cfg(test)]

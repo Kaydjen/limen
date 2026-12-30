@@ -1,7 +1,8 @@
 use super::*;
 use crate::geometry::{Anchor, Edge};
+use crate::hotkey::{Code, Hotkey, Mods, Record};
 use crate::look::{Choice, Group, Line as LookLine};
-use crate::view::{Face, Tab};
+use crate::view::{Face, Shortcut, Tab};
 
 const WALL: i64 = 1_800_000_000_000;
 const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 1707.0, h: 920.0 };
@@ -794,4 +795,167 @@ fn the_other_groups_dim_over_a_moment() {
     a.event(Event::Tick, 3130);
     a.event(Event::Tick, 3131);
     assert!(!a.animating());
+}
+
+// ---- the shortcut row ----
+
+fn press_and_click_hotkey(a: &mut App, now: i64) -> Vec<Effect> {
+    a.event(Event::SettingsPress { hit: SetHit::Hotkey, along: 0.0 }, now);
+    a.event(Event::SettingsRelease, now);
+    a.event(Event::SettingsClick(SetHit::Hotkey), now)
+}
+
+#[test]
+fn recording_a_free_shortcut_commits_and_saves_it() {
+    let mut a = settings();
+    assert_eq!(a.hotkey(), Some(Hotkey::default()));
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+    assert!(!a.recording());
+
+    press_and_click_hotkey(&mut a, 2100);
+    assert!(a.recording());
+    assert_eq!(card(&a).shortcut, Shortcut::Recording);
+
+    let want = Hotkey::new(Mods { ctrl: true, shift: true, ..Mods::NONE }, Code::Letter(b'T')).unwrap();
+    let fx = a.event(Event::Record(Record::Key(want)), 2200);
+    assert!(fx.contains(&Effect::TryHotkey(want)));
+    assert!(a.recording(), "stays recording until the system answers");
+    assert_eq!(a.hotkey(), Some(Hotkey::default()));
+
+    let fx = a.event(Event::HotkeyTried { key: want, free: true }, 2210);
+    assert!(!a.recording());
+    assert!(fx.contains(&Effect::Save));
+    assert_eq!(a.hotkey(), Some(want));
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ctrl+Shift+T".into())));
+    assert_eq!(a.saved(2210, WALL).hotkey, Some(want));
+
+    let text = a.saved(2210, WALL).to_text();
+    assert!(text.contains("hotkey = Ctrl+Shift+T\n"));
+    assert_eq!(Saved::from_text(&text).hotkey, Some(want));
+}
+
+#[test]
+fn a_taken_shortcut_shows_taken_until_next_wake_and_keeps_the_old_one() {
+    let mut a = settings();
+    let want = Hotkey::new(Mods::NONE, Code::F(9)).unwrap();
+    press_and_click_hotkey(&mut a, 2100);
+    a.event(Event::Record(Record::Key(want)), 2200);
+    let fx = a.event(Event::HotkeyTried { key: want, free: false }, 2210);
+    assert!(!a.recording());
+    assert!(!fx.contains(&Effect::Save));
+    assert_eq!(a.hotkey(), Some(Hotkey::default()));
+    assert_eq!(card(&a).shortcut, Shortcut::Taken);
+
+    let due = 2210 + TAKEN_MS;
+    assert_eq!(a.next_wake(2210), Some(due));
+    a.event(Event::Tick, due - 1);
+    assert_eq!(card(&a).shortcut, Shortcut::Taken);
+    let fx = a.event(Event::Tick, due);
+    assert!(fx.contains(&Effect::Redraw));
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+
+    // clicking the row while Taken starts recording again at once
+    press_and_click_hotkey(&mut a, 4000);
+    a.event(Event::Record(Record::Key(want)), 4010);
+    a.event(Event::HotkeyTried { key: want, free: false }, 4020);
+    assert_eq!(card(&a).shortcut, Shortcut::Taken);
+    press_and_click_hotkey(&mut a, 4100);
+    assert!(a.recording());
+    assert_eq!(card(&a).shortcut, Shortcut::Recording);
+}
+
+#[test]
+fn esc_cancels_recording_and_a_second_esc_closes_the_settings() {
+    for cancel_by_record in [true, false] {
+        let mut a = settings();
+        press_and_click_hotkey(&mut a, 2100);
+        assert!(a.recording());
+        if cancel_by_record {
+            a.event(Event::Record(Record::Cancel), 2200);
+        } else {
+            key(&mut a, Key::Escape, 2200);
+        }
+        assert!(!a.recording(), "record={cancel_by_record}");
+        assert!(a.settings().is_some(), "settings stay open");
+        assert_eq!(a.hotkey(), Some(Hotkey::default()));
+        key(&mut a, Key::Escape, 2300);
+        assert!(a.settings().is_none(), "second Esc closes");
+    }
+}
+
+#[test]
+fn backspace_turns_the_shortcut_off_and_saves_off() {
+    let mut a = settings();
+    press_and_click_hotkey(&mut a, 2100);
+    let fx = a.event(Event::Record(Record::Clear), 2200);
+    assert!(!a.recording());
+    assert!(fx.contains(&Effect::Save));
+    assert_eq!(a.hotkey(), None);
+    assert_eq!(card(&a).shortcut, Shortcut::Is(None));
+    let text = a.saved(2200, WALL).to_text();
+    assert!(text.contains("hotkey = off\n"));
+    assert_eq!(Saved::from_text(&text).hotkey, None);
+    assert_eq!(Saved::from_text("").hotkey, Some(Hotkey::default()));
+    assert_eq!(Saved::from_text("hotkey = garbage\n").hotkey, Some(Hotkey::default()));
+    assert_eq!(Saved::from_text("hotkey = Ctrl+C\n").hotkey, Some(Hotkey::default()));
+}
+
+#[test]
+fn a_second_click_on_the_row_cancels_recording() {
+    let mut a = settings();
+    press_and_click_hotkey(&mut a, 2100);
+    assert!(a.recording());
+    // press on the row itself must not cancel before the click toggles it back
+    a.event(Event::SettingsPress { hit: SetHit::Hotkey, along: 0.0 }, 2200);
+    assert!(a.recording());
+    a.event(Event::SettingsRelease, 2200);
+    a.event(Event::SettingsClick(SetHit::Hotkey), 2200);
+    assert!(!a.recording());
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+}
+
+#[test]
+fn presses_elsewhere_right_button_menu_focus_loss_and_suspend_cancel_recording() {
+    type Cancel = (&'static str, fn(&mut App), bool);
+    let cancels: [Cancel; 7] = [
+        ("press elsewhere on card", |a| drop(a.event(Event::SettingsPress { hit: SetHit::Body, along: 0.0 }, 2200)), true),
+        ("click another row on card", |a| drop(set(a, SetHit::Games, 2200)), true),
+        ("press on panel", |a| drop(a.event(Event::Press(Hit::Body), 2200)), true),
+        ("right button", |a| drop(a.event(Event::RightPress, 2200)), true),
+        ("opening a menu", |a| drop(a.event(Event::TrayMenu(SPOT), 2200)), true),
+        ("focus loss", |a| drop(a.event(Event::FocusLost, 2200)), true),
+        ("suspend", |a| drop(a.event(Event::Suspend, 2200)), false),
+    ];
+    for (name, cancel, keeps_settings) in cancels {
+        let mut a = settings();
+        press_and_click_hotkey(&mut a, 2100);
+        assert!(a.recording());
+        cancel(&mut a);
+        assert!(!a.recording(), "{name}");
+        assert_eq!(a.settings().is_some(), keeps_settings, "{name}");
+        assert_eq!(a.hotkey(), Some(Hotkey::default()), "{name}");
+    }
+}
+
+#[test]
+fn a_late_answer_or_record_after_cancel_changes_nothing() {
+    let mut a = settings();
+    let want = Hotkey::new(Mods::NONE, Code::F(8)).unwrap();
+    press_and_click_hotkey(&mut a, 2100);
+    a.event(Event::Record(Record::Key(want)), 2200);
+    a.event(Event::Record(Record::Cancel), 2210);
+    assert!(!a.recording());
+
+    let fx = a.event(Event::HotkeyTried { key: want, free: true }, 2220);
+    assert!(!fx.contains(&Effect::Save));
+    assert_eq!(a.hotkey(), Some(Hotkey::default()));
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+
+    let fx = a.event(Event::HotkeyTried { key: want, free: false }, 2230);
+    assert!(!fx.contains(&Effect::Save));
+    assert_eq!(card(&a).shortcut, Shortcut::Is(Some("Ins".into())));
+
+    let fx = a.event(Event::Record(Record::Clear), 2240);
+    assert!(!fx.contains(&Effect::Save));
+    assert_eq!(a.hotkey(), Some(Hotkey::default()));
 }
