@@ -231,6 +231,16 @@ impl PanelSM {
             return;
         }
         self.set_vis(c, now, Vis::Preview);
+        self.hold(c, now);
+    }
+
+    /// The shortcut opens the whole panel; it waits for the pointer as after a call.
+    pub fn open(&mut self, c: &Ctx, now: i64) {
+        self.set_vis(c, now, Vis::Expanded);
+        self.hold(c, now);
+    }
+
+    fn hold(&mut self, c: &Ctx, now: i64) {
         if !self.in_region(c) {
             self.hold_until = Some(now + CALLED_HOLD_MS);
             self.reeval(c, now);

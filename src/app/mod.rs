@@ -69,7 +69,8 @@ pub enum Event {
     Clock { wall_ms: i64 },
     /// The tray or a second start asks for the panel.
     Call,
-    /// The global hotkey toggles the panel between hidden and shown.
+    /// The global hotkey: shows a hidden panel, opens a small one that would not go away, closes any
+    /// other; while a finished countdown waits, it opens the panel on that one and silences it.
     Toggle,
     /// The user drags the panel by hand.
     PanelDragged(bool),
@@ -1037,9 +1038,7 @@ impl App {
                 fx.push(Effect::Save);
             }
             Event::Call => self.panel(now, fx, |sm, c, now| sm.call(c, now)),
-            Event::Toggle => self.panel(now, fx, |sm, c, now| {
-                if sm.vis == Vis::Hidden { sm.call(c, now) } else { sm.close(c, now) }
-            }),
+            Event::Toggle => self.toggle(now, fx),
             Event::PanelDragged(active) => {
                 self.panel_drag = active;
                 if active {
@@ -1194,6 +1193,23 @@ impl App {
     fn look_at(&mut self, id: Id, now: i64, fx: &mut Vec<Effect>) {
         self.view = id;
         self.dispatch(Msg::Ack(id), now, fx);
+    }
+
+    fn toggle(&mut self, now: i64, fx: &mut Vec<Effect>) {
+        let waiting = core::waiting_ids(&self.core);
+        let id = if waiting.contains(&self.view) { Some(self.view) } else { waiting.first().copied() };
+        let id = match (id, self.sm.vis) {
+            (Some(id), _) => id,
+            (None, Vis::Preview) if self.core.pinned => self.preview_ids(now).first().copied().unwrap_or(Id::Main),
+            (None, Vis::Hidden) => return self.panel(now, fx, |sm, c, now| sm.call(c, now)),
+            (None, _) => return self.panel(now, fx, |sm, c, now| sm.close(c, now)),
+        };
+        self.close_menu();
+        self.close_settings(fx);
+        self.dispatch(Msg::Hush, now, fx);
+        self.switch_to(id.index(), now, fx);
+        self.panel(now, fx, |sm, c, now| sm.open(c, now));
+        self.look_at(id, now, fx);
     }
 
     fn click_preview(&mut self, hit: Hit, now: i64, fx: &mut Vec<Effect>) {

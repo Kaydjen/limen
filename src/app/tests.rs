@@ -599,6 +599,63 @@ fn toggle_shows_when_hidden_and_closes_when_visible() {
 }
 
 #[test]
+fn toggle_opens_a_pinned_small_panel_and_closes_it_again() {
+    let (mut a, t) = opened();
+    click(&mut a, Hit::Pin, t);
+    point(&mut a, FAR, t + 10);
+    a.event(Event::Toggle, t + 20);
+    assert_eq!(a.vis(), Vis::Preview);
+    a.event(Event::Toggle, t + 30);
+    assert_eq!(a.vis(), Vis::Expanded);
+    a.event(Event::Tick, t + 30 + EXPANDED_HIDE_MS);
+    assert_eq!(a.vis(), Vis::Expanded, "it waits for the pointer");
+    a.event(Event::Toggle, t + 3000);
+    assert_eq!(a.vis(), Vis::Preview);
+}
+
+#[test]
+fn toggle_opens_the_countdown_that_rang_and_stops_its_sound() {
+    for nonstop in [false, true] {
+        let (mut a, t) = opened();
+        click(&mut a, Hit::Dot(1), t);
+        if nonstop {
+            click(&mut a, Hit::Round(Round::Mode), t + 10);
+        }
+        start_preset(&mut a, 0, t + 20);
+        click(&mut a, Hit::Dot(0), t + 30);
+        point(&mut a, FAR, t + 40);
+        a.event(Event::Tick, t + 40 + EXPANDED_HIDE_MS);
+        assert_eq!(a.vis(), Vis::Hidden);
+        let end = t + 20 + 5 * MINUTE;
+        a.event(Event::Tick, end);
+        assert_eq!((a.vis(), a.alarm_sent.is_some()), (Vis::Preview, nonstop));
+        a.event(Event::Toggle, end + 1000);
+        assert_eq!((a.vis(), a.view, a.alarm_sent), (Vis::Expanded, Id::Second, None));
+        assert_eq!(state_of(&a, Id::Second).kind, Kind::Finished);
+        assert!(a.state().repeat.is_none(), "no repeats");
+        a.event(Event::Toggle, end + 2000);
+        assert_eq!(a.vis(), Vis::Hidden);
+    }
+}
+
+#[test]
+fn toggle_in_the_open_panel_goes_to_the_countdowns_that_rang_one_by_one() {
+    let (mut a, t) = opened();
+    start_preset(&mut a, 0, t);
+    click(&mut a, Hit::Dot(1), t + 10);
+    start_preset(&mut a, 0, t + 20);
+    let end = t + 20 + 5 * MINUTE;
+    a.event(Event::Tick, end);
+    a.event(Event::Toggle, end + 10);
+    assert_eq!((a.vis(), a.view), (Vis::Expanded, Id::Second));
+    a.event(Event::Toggle, end + 20);
+    assert_eq!((a.vis(), a.view), (Vis::Expanded, Id::Main));
+    assert!(a.state().repeat.is_none());
+    a.event(Event::Toggle, end + 30);
+    assert_eq!(a.vis(), Vis::Hidden);
+}
+
+#[test]
 fn drop_snaps_to_a_new_place_and_saves() {
     let mut a = app();
     let fx = a.event(Event::Dropped(Rect { x: 10.0, y: 400.0, w: PREVIEW_W, h: PREVIEW_H1 }), 5);
