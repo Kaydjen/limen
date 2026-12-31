@@ -347,7 +347,7 @@ const Look = {
       [line('power'), 142],
       ['<div class="row"><span>See-through</span>' + line('glass') + '</div>', 169],
       ['<button class="tick" data-tick="once">One beep in games<b></b></button>', 195],
-      ['<button class="tick" data-tick="auto">Start with Windows<b></b></button>', 219],
+      ['<button class="tick" data-tick="auto">Start at login<b></b></button>', 219],
       ['<button class="shortcut" data-shortcut><span>Shortcut</span><span class="val"></span></button>', 243],
     ].map(([h, y]) => h.replace('>', ` style="top:${y}px">`)).join('');
   },

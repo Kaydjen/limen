@@ -192,7 +192,7 @@ impl Renderer {
         }
         let p = self.palette;
         self.left_text(pm, Weight::Regular, "See-through", EM, (LEFT, GLASS_Y), p.steps[2], scale);
-        for (hit, r, text, on) in [(SetHit::Games, GAMES, "One beep in games", v.games), (SetHit::Autostart, AUTOSTART, "Start with Windows", v.autostart)] {
+        for (hit, r, text, on) in [(SetHit::Games, GAMES, "One beep in games", v.games), (SetHit::Autostart, AUTOSTART, "Start at login", v.autostart)] {
             let ink = if v.hover == Some(hit) { p.ui_hover } else { p.steps[2] };
             self.left_text(pm, Weight::Regular, text, EM, (r.x, r.cy()), ink, scale);
             mark(pm, (RIGHT - SAME_AFTER - DOT / 2.0, r.cy()), on, p.ui_hover, p.steps[5], scale);
