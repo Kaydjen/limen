@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="72" viewBox="0 0 560 72" role="img">
+<title>It starts at the bottom right of the screen. Insert or the tray icon shows it; Quit is in the tray menu. You can change the hotkey in the settings.</title>
+<g fill="#9198a1" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif" font-size="15" text-anchor="middle">
+<text x="280" y="17">It starts at the bottom right of the screen.</text>
+<text x="280" y="41"><tspan fill="#d1d7e0">Insert</tspan> or the tray icon shows it; <tspan fill="#d1d7e0">Quit</tspan> is in the tray menu.</text>
+<text x="280" y="65">You can change the hotkey in the settings.</text>
+</g>
+</svg>
