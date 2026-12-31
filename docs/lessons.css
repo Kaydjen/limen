@@ -1,0 +1,14 @@
+/* Lessons: one small hint near the timer, the next one after the visitor has done the thing */
+#lesson{position:fixed;left:0;top:0;z-index:9;display:flex;align-items:center;gap:12px;height:56px;padding:0 20px 0 14px;border-radius:20px;
+  background:#000;box-shadow:0 10px 34px rgba(0,0,0,.42);color:#dbdbdb;font-size:15px;line-height:20px;white-space:nowrap;
+  pointer-events:none;opacity:0;visibility:hidden;transition:opacity 180ms linear,visibility 0s linear 180ms}
+#lesson.on{opacity:1;visibility:visible;transition:opacity 180ms linear}
+#lesson svg{flex:none;height:40px;fill:none;stroke:#868686;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#lesson .fill{fill:#dbdbdb;stroke:none}
+#lesson .press{animation:lesson-press 2s ease-in-out infinite}
+#lesson .roll{stroke:#dbdbdb;stroke-width:2.5;animation:lesson-roll 2s ease-in-out infinite}
+#lesson .carry{animation:lesson-carry 4.4s ease-in-out infinite}
+#lesson .hand{fill:#fff;stroke:#000;stroke-width:1}
+@keyframes lesson-press{0%,30%,80%,100%{opacity:.12}45%,60%{opacity:1}}
+@keyframes lesson-roll{0%,100%{transform:translateY(-2px)}50%{transform:translateY(4px)}}
+@keyframes lesson-carry{0%,12%,100%{transform:none}40%,60%{transform:translate(17px,-13px)}88%{transform:none}}

@@ -918,7 +918,7 @@ function render() {
       if (vis !== lastVis || !el.style.transform) el.style.transform = away(k, vis);
     }
   }
-  lastVis = vis; glideFrom = null; Look.render(); reportState();
+  lastVis = vis; glideFrom = null; Look.render(); Lessons.render(); reportState();
 }
 
 /* ---- panel interaction ---- */
@@ -941,7 +941,8 @@ const PanelDrag = {
     if (sm.vis !== 'hidden') {
       const g = Geo.rect(app.place, sizeFor(sm.vis === 'expanded' ? 'ex' : 'pv'));
       glideFrom = { ...g, x: g.x + PanelDrag.dx, y: g.y + PanelDrag.dy };
-      app.place = Geo.snap(glideFrom); persist();
+      app.place = Geo.snap(glideFrom); persist(); Lessons.did('drag');
+      if (Lessons.left()) PanelSM.hold(sm, env);   // it glides away from the pointer: time to read the next hint
     }
     render(); PanelSM.reeval(sm, env);
   },
@@ -990,7 +991,7 @@ card.pv.addEventListener('click', e => {
   if (performance.now() < app.guardUntil || sm.vis !== 'preview') return;
   const hit = e.target.closest('[data-id]');
   guard(); app.view = (hit && hit.dataset.id) || previewIds()[0] || 'main';
-  PanelSM.expand(sm, env);
+  Lessons.did('click'); PanelSM.expand(sm, env);
   lookAt(app.view);
 });
 card.ex.addEventListener('click', e => {
@@ -1015,8 +1016,8 @@ card.ex.addEventListener('wheel', e => {
   const turned = e.target.closest('#pop [data-col]');
   if (e.target.closest('#exLevel,.rw')) { e.preventDefault(); dispatch({ t: 'vol', id, dir }); }
   else if (Presets.at != null) { e.preventDefault(); if (turned && performance.now() >= app.guardUntil) Picker.wheel(turned.dataset.col, e.deltaY); }
-  else if (e.target.closest('#pick')) { e.preventDefault(); const k = e.target.closest('[data-col]'); if (k) Picker.wheel(k.dataset.col, e.deltaY); }
-  else if (e.target.closest('#ring') && c.kind !== 'idle') { e.preventDefault(); Turn.wheel(e.deltaY); }
+  else if (e.target.closest('#pick')) { e.preventDefault(); const k = e.target.closest('[data-col]'); if (k) { Lessons.did('wheel'); Picker.wheel(k.dataset.col, e.deltaY); } }
+  else if (e.target.closest('#ring') && c.kind !== 'idle') { e.preventDefault(); Lessons.did('wheel'); Turn.wheel(e.deltaY); }
 }, { passive: false });
 
 /* ==========================================================================================
@@ -1033,6 +1034,7 @@ function shortcut() {
 const Tray = {
   el: $('#trayMenu'),
   open(x, y) {
+    Lessons.did('menu');
     const it = (act, icon, text, on) => `<button data-tray="${act}" class="${on ? 'on' : ''}">${icon}<span>${text}</span></button>`;
     Tray.el.innerHTML = (sm.vis === 'hidden' ? it('show', ICON.show, 'Show') : '') + it('pin', ICON.pin, 'Pin', app.core.pinned) + it('settings', ICON.tune, 'Settings') + it('quit', ICON.power, 'Quit');
     Tray.el.classList.add('open');
@@ -1090,7 +1092,7 @@ addEventListener('message', e => {
   }
 });
 
-addEventListener('resize', () => { Arc.key = ''; render(); reportState(true); });
+addEventListener('resize', () => { Arc.key = ''; render(); Lessons.moved(); reportState(true); });
 
 /* ==========================================================================================
    6. START
