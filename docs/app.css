@@ -68,7 +68,7 @@ body.turning *{cursor:ns-resize}
 .reels .cap{height:14px;line-height:14px;font-size:11px;font-weight:400;color:var(--p5)}
 .reels .reel{position:relative;height:112px;margin-top:2px;overflow:hidden;-webkit-mask:linear-gradient(transparent,#000 30%,#000 70%,transparent);mask:linear-gradient(transparent,#000 30%,#000 70%,transparent)}
 .reels .reel div{position:absolute;left:0;right:0;top:36px;height:40px;will-change:transform}
-.reels .colon{width:10px;margin:50px 0 0;height:40px;text-align:center;color:var(--p4)}
+.reels .colon{width:10px;margin:50px 0 0;height:40px;display:flex;justify-content:center;color:var(--p4)}
 .typing .reel div:not(.cur){visibility:hidden}
 .typing .col:not(.edit) .cur,.typing .colon{color:var(--p5)}
 .reels .edit .cur span{position:relative;display:inline-block;min-width:22px;height:40px}

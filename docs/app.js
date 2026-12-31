@@ -641,12 +641,25 @@ const Behind = {
   },
 };
 
+/* the time of the small view stays inside its card in a wide system font */
+const PREVIEW_W = 132;
+function fitPreview(big) {
+  const kind = String(big.textContent.length);
+  if (big.dataset.fit === kind) return;
+  big.style.fontSize = ''; delete big.dataset.fit;
+  const width = big.offsetWidth;
+  if (!width) return;
+  if (width > PREVIEW_W) big.style.fontSize = (parseFloat(getComputedStyle(big).fontSize) * PREVIEW_W / width).toFixed(2) + 'px';
+  big.dataset.fit = kind;
+}
+
 function renderPreview(now) {
   const s = app.core, ids = previewIds(), big = $('#pvBig'), sub = $('#pvSub');
   setTime(big, ids.length ? fmt(Core.remaining(s.cd[ids[0]], now)) : clockText());
   Behind.paint(big, ids.length ? s.cd[ids[0]].kind : '');
   setCls(big, 'num l' + (ids.length ? tone(s.cd[ids[0]]) : '') + (big.classList.contains('halo') ? ' halo' : ''));
   big.dataset.id = ids[0] || '';
+  fitPreview(big);
   sub.style.display = ids.length > 1 ? '' : 'none';
   if (ids.length > 1) { setTime(sub, fmt(Core.remaining(s.cd[ids[1]], now))); Behind.paint(sub, s.cd[ids[1]].kind); setCls(sub, 'num l' + tone(s.cd[ids[1]]) + (sub.classList.contains('halo') ? ' halo' : '')); }
   sub.dataset.id = ids[1] || '';
@@ -804,6 +817,31 @@ const Turn = {
   },
 };
 
+/* A system font wider than Segoe UI gets smaller digits: they must leave room for the zero of the hours (short) or stay inside the ring (long). */
+const DIGITS_W = { short: 104, long: 136 };
+function fitDigits(num, long) {
+  const kind = long ? 'long' : 'short';
+  if (num.dataset.fit === kind) return;
+  num.style.fontSize = ''; delete num.dataset.fit;
+  const pair = $('span:last-child', num).offsetWidth, colon = $('i', num).offsetWidth;      // offset sizes: the card may be growing
+  if (!pair) return;
+  const width = long ? 3 * pair + 2 * colon : 2 * pair + colon;
+  if (width > DIGITS_W[kind]) num.style.fontSize = (parseFloat(getComputedStyle(num).fontSize) * DIGITS_W[kind] / width).toFixed(2) + 'px';
+  num.dataset.fit = kind;
+}
+
+/* the same for a preset that shows hours, minutes and seconds: it stays inside its button */
+const PRESET_W = 56;
+function fitPreset(face, full) {
+  const kind = full ? 'full' : 'plain';
+  if (face.dataset.fit === kind) return;
+  face.style.fontSize = ''; delete face.dataset.fit;
+  const a = face.firstElementChild, z = face.lastElementChild, width = full ? z.offsetLeft + z.offsetWidth - a.offsetLeft : 0;
+  if (full && !width) return;
+  if (width > PRESET_W) face.style.fontSize = (parseFloat(getComputedStyle(face).fontSize) * PRESET_W / width).toFixed(2) + 'px';
+  face.dataset.fit = kind;
+}
+
 function renderExpanded(now) {
   const s = app.core, id = app.view, c = Look.stand(s.cd[id], now);
   const ring = c.kind === 'finished' ? c.endedAt - now : Core.remainingMs(c, now);
@@ -812,7 +850,7 @@ function renderExpanded(now) {
   const t = fmt(Core.remaining(c, now)), num = $('#exNum');
   const parts = t.split(':'), names = COLS.slice(-parts.length);
   setHtml(num, parts.map((v, i) => `<span data-part="${names[i]}">${v}</span>`).join('<i>:</i>')); setCls(num, 'num' + (t.length > 5 ? ' long' : '') + tone(c));
-  setCls($('#ring'), 'l ' + c.kind);
+  setCls($('#ring'), 'l ' + c.kind); fitDigits(num, t.length > 5);
   const part = Core.active(c) && c.total ? Math.min(1, Core.remainingMs(c, now) / (c.total * 1000)) : 0, arc = $('#ring .left');
   arc.style.display = part > 0.002 ? '' : 'none'; arc.setAttribute('stroke-dasharray', `${part.toFixed(4)} 2`);
   Turn.render(c);
@@ -829,7 +867,7 @@ function renderExpanded(now) {
     const unit = Presets.unit();
     $$('#exRow [data-i]').forEach(el => {
       const i = +el.dataset.i, v = Presets.secs[i], face = $('.pr', el);
-      setHtml(face, Presets.face(v, unit)); setCls(face, 'pr' + (unit ? '' : ' full')); setCls(el, 'b' + (Presets.at === i ? ' open' : ''));
+      setHtml(face, Presets.face(v, unit)); setCls(face, 'pr' + (unit ? '' : ' full')); fitPreset(face, !unit); setCls(el, 'b' + (Presets.at === i ? ' open' : ''));
       el.dataset.tip = Presets.words(v) + '|Right-click to change';
     });
   }
